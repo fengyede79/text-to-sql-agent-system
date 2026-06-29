@@ -1,4 +1,4 @@
-# Refactor Guardrails Phase 2 Design
+# Phase 02 Refactor Guardrails Design
 
 ## Goal
 

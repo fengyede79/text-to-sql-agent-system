@@ -1,4 +1,4 @@
-# Query Full-Chain Observability Design
+# Phase 04 Query Full-Chain Observability Design
 
 ## Goal
 

@@ -1,4 +1,4 @@
-# Query Event Model Phase 3 Design
+# Phase 03 Query Event Model Design
 
 ## Goal
 

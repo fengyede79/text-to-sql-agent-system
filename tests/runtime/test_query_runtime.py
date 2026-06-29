@@ -21,6 +21,15 @@ class FakeGraphRunner:
             yield chunk
 
 
+class RaisingGraphRunner:
+    def __init__(self, error: Exception):
+        self.error = error
+
+    async def astream(self, *, input, context, stream_mode):
+        raise self.error
+        yield  # unreachable – makes this an async generator
+
+
 def test_query_runtime_builds_state_and_context_and_streams_graph_chunks():
     meta_mysql_repository = object()
     embedding_client = object()
@@ -91,6 +100,58 @@ def test_query_runtime_delays_default_graph_runner_resolution_until_stream():
     chunks = asyncio.run(collect())
 
     assert chunks == [{"type": "done"}]
+    assert runtime.graph_runner is fake_runner
+
+
+def test_query_runtime_propagates_graph_runner_exceptions():
+    error = RuntimeError("graph runner exploded")
+    raising_runner = RaisingGraphRunner(error=error)
+
+    runtime = QueryRuntime(
+        meta_mysql_repository=object(),
+        embedding_client=object(),
+        dw_mysql_repository=object(),
+        column_qdrant_repository=object(),
+        metric_qdrant_repository=object(),
+        value_es_repository=object(),
+        graph_runner=raising_runner,
+    )
+
+    async def collect():
+        return [chunk async for chunk in runtime.stream("sales by region")]
+
+    raised = None
+    try:
+        asyncio.run(collect())
+    except RuntimeError as exc:
+        raised = exc
+
+    assert raised is error
+
+
+def test_query_runtime_caches_default_graph_runner_after_first_stream():
+    runtime = QueryRuntime(
+        meta_mysql_repository=object(),
+        embedding_client=object(),
+        dw_mysql_repository=object(),
+        column_qdrant_repository=object(),
+        metric_qdrant_repository=object(),
+        value_es_repository=object(),
+    )
+
+    fake_runner = FakeGraphRunner(chunks=[{"type": "done"}])
+
+    async def run_twice():
+        with patch.object(
+            QueryRuntime, "_default_graph_runner", return_value=fake_runner
+        ) as default_graph_runner:
+            _ = [chunk async for chunk in runtime.stream("first call")]
+            _ = [chunk async for chunk in runtime.stream("second call")]
+            return default_graph_runner
+
+    mock = asyncio.run(run_twice())
+
+    mock.assert_called_once_with()
     assert runtime.graph_runner is fake_runner
 
 

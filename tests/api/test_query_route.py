@@ -20,8 +20,8 @@ class FakeQueryService:
 def test_query_route_streams_sse_messages_from_query_service():
     fake_service = FakeQueryService(
         messages=[
-            'data: {"type": "progress", "message": "started"}\n\n',
-            'data: {"type": "done"}\n\n',
+            'data: {"event_id": "evt-1", "type": "progress", "source": "query_runtime", "timestamp": "2026-06-30T00:00:00+00:00", "payload": {"step": "retrieve_columns", "status": "running"}}\n\n',
+            'data: {"event_id": "evt-2", "type": "completed", "source": "query_runtime", "timestamp": "2026-06-30T00:00:01+00:00", "payload": {}}\n\n',
         ]
     )
     app.dependency_overrides[get_query_service] = lambda: fake_service
@@ -35,7 +35,7 @@ def test_query_route_streams_sse_messages_from_query_service():
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
     assert response.text == (
-        'data: {"type": "progress", "message": "started"}\n\n'
-        'data: {"type": "done"}\n\n'
+        'data: {"event_id": "evt-1", "type": "progress", "source": "query_runtime", "timestamp": "2026-06-30T00:00:00+00:00", "payload": {"step": "retrieve_columns", "status": "running"}}\n\n'
+        'data: {"event_id": "evt-2", "type": "completed", "source": "query_runtime", "timestamp": "2026-06-30T00:00:01+00:00", "payload": {}}\n\n'
     )
     assert fake_service.queries == ["sales by region"]

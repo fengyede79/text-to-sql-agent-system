@@ -23,7 +23,13 @@ class _ErrorQueryService:
 
     async def query(self, query: str) -> AsyncIterator[str]:
         self.queries.append(query)
-        error = {"type": "error", "message": self.error_message}
+        error = {
+            "event_id": "evt-error",
+            "type": "error",
+            "source": "query_runtime",
+            "timestamp": "2026-06-30T00:00:00+00:00",
+            "payload": {"message": self.error_message},
+        }
         yield f"data: {json.dumps(error)}\n\n"
 
 
@@ -35,8 +41,14 @@ class _PartialErrorQueryService:
 
     async def query(self, query: str) -> AsyncIterator[str]:
         self.queries.append(query)
-        yield 'data: {"type": "progress", "message": "started"}\n\n'
-        error = {"type": "error", "message": "mid-stream failure"}
+        yield 'data: {"event_id": "evt-progress", "type": "progress", "source": "query_runtime", "timestamp": "2026-06-30T00:00:00+00:00", "payload": {"step": "retrieve_columns", "status": "running"}}\n\n'
+        error = {
+            "event_id": "evt-error",
+            "type": "error",
+            "source": "query_runtime",
+            "timestamp": "2026-06-30T00:00:01+00:00",
+            "payload": {"message": "mid-stream failure"},
+        }
         yield f"data: {json.dumps(error)}\n\n"
 
 
@@ -54,7 +66,7 @@ def test_query_route_returns_sse_error_on_service_failure():
     assert response.headers["content-type"].startswith("text/event-stream")
     assert "data: " in response.text
     assert '"type": "error"' in response.text
-    assert '"message": "boom"' in response.text
+    assert '"payload": {"message": "boom"}' in response.text
 
 
 def test_query_route_streams_partial_chunks_then_error():
@@ -73,5 +85,6 @@ def test_query_route_streams_partial_chunks_then_error():
     lines = response.text.split("\n\n")
     data_lines = [line for line in lines if line.startswith("data: ")]
     assert len(data_lines) == 2
-    assert '"progress"' in data_lines[0]
-    assert '"error"' in data_lines[1]
+    assert '"type": "progress"' in data_lines[0]
+    assert '"payload": {"step": "retrieve_columns", "status": "running"}' in data_lines[0]
+    assert '"type": "error"' in data_lines[1]

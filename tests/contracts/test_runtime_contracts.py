@@ -10,6 +10,12 @@ import json
 import typing
 
 from app.agent.context import DataAgentContext, EmbeddingClient
+from app.events import (
+    build_completed_event,
+    build_error_event,
+    build_progress_event,
+    build_result_event,
+)
 from app.runtime import QueryInputState
 from app.services.query_service import QueryService
 
@@ -116,11 +122,11 @@ def test_sse_error_event_contains_type_and_message():
     payload = json.loads(payload_str)
 
     assert payload["type"] == "error"
-    assert payload["message"] == "bad input"
+    assert payload["payload"]["message"] == "bad input"
 
 
 def test_sse_error_event_is_valid_json_with_expected_keys():
-    """The error payload must be parseable JSON with exactly the locked keys."""
+    """The error payload must be parseable JSON with the locked envelope keys."""
 
     service = QueryService(runtime=_ErrorRuntime(error=RuntimeError("boom")))
 
@@ -132,13 +138,22 @@ def test_sse_error_event_is_valid_json_with_expected_keys():
     payload_str = messages[0].removeprefix("data: ").removesuffix("\n\n")
     payload = json.loads(payload_str)
 
-    assert set(payload.keys()) == {"type", "message"}
+    assert set(payload.keys()) == {
+        "event_id",
+        "type",
+        "source",
+        "timestamp",
+        "payload",
+    }
 
 
-def test_sse_progress_event_contains_type_step_and_status():
-    """A progress event must carry ``type``, ``step`` and ``status`` keys."""
+def test_sse_progress_event_uses_envelope_and_payload():
+    """A progress SSE event must be a full envelope with progress payload."""
 
-    progress_event = {"type": "progress", "step": "抽取关键词", "status": "running"}
+    progress_event = build_progress_event(
+        step="retrieve_columns",
+        status="running",
+    )
     service = QueryService(runtime=_FakeRuntime(chunks=[progress_event]))
 
     async def collect():
@@ -149,15 +164,24 @@ def test_sse_progress_event_contains_type_step_and_status():
     payload_str = messages[0].removeprefix("data: ").removesuffix("\n\n")
     payload = json.loads(payload_str)
 
+    assert set(payload.keys()) == {
+        "event_id",
+        "type",
+        "source",
+        "timestamp",
+        "payload",
+    }
     assert payload["type"] == "progress"
-    assert isinstance(payload["step"], str)
-    assert payload["status"] in {"running", "success", "error"}
+    assert payload["payload"] == {
+        "step": "retrieve_columns",
+        "status": "running",
+    }
 
 
-def test_sse_result_event_contains_type_and_data():
-    """A result event must carry ``type`` and ``data`` keys."""
+def test_sse_result_event_uses_envelope_and_payload():
+    """A result SSE event must be a full envelope with result payload."""
 
-    result_event = {"type": "result", "data": [{"col1": "val1"}]}
+    result_event = build_result_event(data=[{"col1": "val1"}])
     service = QueryService(runtime=_FakeRuntime(chunks=[result_event]))
 
     async def collect():
@@ -169,4 +193,22 @@ def test_sse_result_event_contains_type_and_data():
     payload = json.loads(payload_str)
 
     assert payload["type"] == "result"
-    assert "data" in payload
+    assert payload["payload"] == {"data": [{"col1": "val1"}]}
+
+
+def test_sse_completed_event_uses_envelope_and_empty_payload():
+    """A completed SSE event must be a full envelope with empty payload."""
+
+    completed_event = build_completed_event()
+    service = QueryService(runtime=_FakeRuntime(chunks=[completed_event]))
+
+    async def collect():
+        return [msg async for msg in service.query("test")]
+
+    messages = asyncio.run(collect())
+
+    payload_str = messages[0].removeprefix("data: ").removesuffix("\n\n")
+    payload = json.loads(payload_str)
+
+    assert payload["type"] == "completed"
+    assert payload["payload"] == {}

@@ -4,6 +4,7 @@
 集中管理项目的日志输出行为，包括统一日志格式 注入 request_id 以及按配置输出到控制台和文件
 业务代码只需要导入这里的 logger，就可以使用同一套日志能力"""
 
+import json
 import sys
 from pathlib import Path
 
@@ -40,6 +41,26 @@ if app_config.logging.console.enable:
         sink=sys.stdout,
         level=app_config.logging.console.level,
         format=log_format,
+    )
+
+    def json_sink(message):
+        record = message.record
+        payload = {
+            "timestamp": record["time"].isoformat(),
+            "level": record["level"].name,
+            "message": record["message"],
+            "request_id": record["extra"].get("request_id"),
+        }
+
+        for key, value in record["extra"].items():
+            if key != "request_id":
+                payload[key] = value
+
+        print(json.dumps(payload, ensure_ascii=False, default=str))
+
+    logger.add(
+        sink=json_sink,
+        level=app_config.logging.console.level,
     )
 
 # 根据配置决定是否写入文件日志，并在启动时确保日志目录存在

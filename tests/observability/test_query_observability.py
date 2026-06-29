@@ -1,3 +1,5 @@
+import json
+
 from app.events import build_completed_event, build_progress_event
 from app.observability import (
     build_query_event_record,
@@ -51,3 +53,20 @@ def test_build_query_event_record_extracts_terminal_state_for_completed_events()
     )
 
     assert record["terminal_state"] == "completed"
+
+
+def test_query_event_record_is_json_serializable():
+    event = build_progress_event(step="extract_keywords", status="running")
+    record = build_query_event_record(
+        layer="runtime",
+        action="query_runtime_event_emitted",
+        query_text="sales by region",
+        status="ok",
+        event=event,
+    )
+
+    payload = json.dumps(record, ensure_ascii=False, default=str)
+
+    assert '"layer": "runtime"' in payload
+    assert '"event_type": "progress"' in payload
+    assert '"event": {' in payload

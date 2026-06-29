@@ -133,3 +133,40 @@ def test_sse_error_event_is_valid_json_with_expected_keys():
     payload = json.loads(payload_str)
 
     assert set(payload.keys()) == {"type", "message"}
+
+
+def test_sse_progress_event_contains_type_step_and_status():
+    """A progress event must carry ``type``, ``step`` and ``status`` keys."""
+
+    progress_event = {"type": "progress", "step": "抽取关键词", "status": "running"}
+    service = QueryService(runtime=_FakeRuntime(chunks=[progress_event]))
+
+    async def collect():
+        return [msg async for msg in service.query("test")]
+
+    messages = asyncio.run(collect())
+
+    payload_str = messages[0].removeprefix("data: ").removesuffix("\n\n")
+    payload = json.loads(payload_str)
+
+    assert payload["type"] == "progress"
+    assert isinstance(payload["step"], str)
+    assert payload["status"] in {"running", "success", "error"}
+
+
+def test_sse_result_event_contains_type_and_data():
+    """A result event must carry ``type`` and ``data`` keys."""
+
+    result_event = {"type": "result", "data": [{"col1": "val1"}]}
+    service = QueryService(runtime=_FakeRuntime(chunks=[result_event]))
+
+    async def collect():
+        return [msg async for msg in service.query("test")]
+
+    messages = asyncio.run(collect())
+
+    payload_str = messages[0].removeprefix("data: ").removesuffix("\n\n")
+    payload = json.loads(payload_str)
+
+    assert payload["type"] == "result"
+    assert "data" in payload

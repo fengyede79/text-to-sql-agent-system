@@ -27,6 +27,7 @@ async def test():
         print(f"Qdrant 服务连通，字段集合中有 {len(result)} 条结果")
     except Exception as e:
         print(f"Qdrant 连接失败: {type(e).__name__}: {e}")
+        raise
     finally:
         await qdrant_client_manager.close()
 

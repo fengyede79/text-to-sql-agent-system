@@ -45,6 +45,7 @@ async def test():
             print(f"测试索引 '{test_index}' 已存在")
     except Exception as e:
         print(f"ES 连接失败: {type(e).__name__}: {e}")
+        raise
     finally:
         await client.close()
 

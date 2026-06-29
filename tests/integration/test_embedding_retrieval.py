@@ -47,6 +47,7 @@ async def test():
 
     except Exception as e:
         print(f"集成测试失败: {type(e).__name__}: {e}")
+        raise
     finally:
         await embedding_client_manager.close()
         await qdrant_client_manager.close()

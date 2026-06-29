@@ -35,6 +35,7 @@ async def test():
 
     except Exception as e:
         print(f"ES 检索失败: {type(e).__name__}: {e}")
+        raise
     finally:
         await es_client_manager.close()
 

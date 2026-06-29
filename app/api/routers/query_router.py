@@ -42,7 +42,35 @@ async def query_handler(
     ).info("query request received")
 
     try:
-        stream = query_service.query(query.query)
+        async def stream_with_observability():
+            try:
+                async for message in query_service.query(query.query):
+                    yield message
+            except Exception as exc:
+                elapsed_ms = (perf_counter() - started) * 1000
+                logger.bind(
+                    **build_query_lifecycle_record(
+                        layer="route",
+                        action="query_request_failed",
+                        query_text=query.query,
+                        status="error",
+                        elapsed_ms=elapsed_ms,
+                        error_message=str(exc),
+                    )
+                ).error("query request failed")
+                raise
+            else:
+                elapsed_ms = (perf_counter() - started) * 1000
+                logger.bind(
+                    **build_query_lifecycle_record(
+                        layer="route",
+                        action="query_request_finished",
+                        query_text=query.query,
+                        status="ok",
+                        elapsed_ms=elapsed_ms,
+                    )
+                ).info("query request finished")
+
         logger.bind(
             **build_query_lifecycle_record(
                 layer="route",
@@ -52,7 +80,7 @@ async def query_handler(
             )
         ).info("query stream started")
 
-        return StreamingResponse(stream, media_type="text/event-stream")
+        return StreamingResponse(stream_with_observability(), media_type="text/event-stream")
     except Exception as exc:
         elapsed_ms = (perf_counter() - started) * 1000
         logger.bind(

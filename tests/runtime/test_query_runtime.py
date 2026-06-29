@@ -230,4 +230,24 @@ def test_query_runtime_logs_normalized_event_emission():
     chunks, logger_mock = asyncio.run(collect())
 
     assert chunks[0]["type"] == "progress"
-    assert logger_mock.bind.called
+    bind_payloads = [call.kwargs for call in logger_mock.bind.call_args_list]
+
+    assert bind_payloads[0]["layer"] == "runtime"
+    assert bind_payloads[0]["action"] == "query_runtime_started"
+    assert bind_payloads[0]["query_text"] == "sales by region"
+    assert bind_payloads[0]["status"] == "started"
+
+    assert bind_payloads[1]["layer"] == "runtime"
+    assert bind_payloads[1]["action"] == "query_runtime_event_emitted"
+    assert bind_payloads[1]["query_text"] == "sales by region"
+    assert bind_payloads[1]["status"] == "ok"
+    assert bind_payloads[1]["event_type"] == "progress"
+    assert bind_payloads[1]["step"] == "extract_keywords"
+
+    assert bind_payloads[2]["layer"] == "runtime"
+    assert bind_payloads[2]["action"] == "query_runtime_completed"
+    assert bind_payloads[2]["query_text"] == "sales by region"
+    assert bind_payloads[2]["status"] == "ok"
+    assert bind_payloads[2]["event_type"] == "completed"
+    assert bind_payloads[2]["terminal_state"] == "completed"
+    assert "elapsed_ms" in bind_payloads[2]

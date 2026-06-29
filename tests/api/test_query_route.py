@@ -58,4 +58,20 @@ def test_query_route_logs_request_lifecycle():
         app.dependency_overrides.clear()
 
     assert response.status_code == 200
-    assert logger_mock.bind.called
+    bind_payloads = [call.kwargs for call in logger_mock.bind.call_args_list]
+
+    assert bind_payloads[0]["layer"] == "route"
+    assert bind_payloads[0]["action"] == "query_request_received"
+    assert bind_payloads[0]["query_text"] == "sales by region"
+    assert bind_payloads[0]["status"] == "started"
+
+    assert bind_payloads[1]["layer"] == "route"
+    assert bind_payloads[1]["action"] == "query_stream_started"
+    assert bind_payloads[1]["query_text"] == "sales by region"
+    assert bind_payloads[1]["status"] == "ok"
+
+    assert bind_payloads[2]["layer"] == "route"
+    assert bind_payloads[2]["action"] == "query_request_finished"
+    assert bind_payloads[2]["query_text"] == "sales by region"
+    assert bind_payloads[2]["status"] == "ok"
+    assert "elapsed_ms" in bind_payloads[2]

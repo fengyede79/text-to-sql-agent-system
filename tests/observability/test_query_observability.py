@@ -1,5 +1,7 @@
 import json
 
+from app.core.context import request_id_ctx_var
+from app.core.log import inject_request_id
 from app.events import build_completed_event, build_progress_event
 from app.observability import (
     build_query_event_record,
@@ -70,3 +72,14 @@ def test_query_event_record_is_json_serializable():
     assert '"layer": "runtime"' in payload
     assert '"event_type": "progress"' in payload
     assert '"event": {' in payload
+
+
+def test_inject_request_id_reads_current_request_context():
+    token = request_id_ctx_var.set("req-123")
+    try:
+        record = {"extra": {}}
+        inject_request_id(record)
+    finally:
+        request_id_ctx_var.reset(token)
+
+    assert record["extra"]["request_id"] == "req-123"

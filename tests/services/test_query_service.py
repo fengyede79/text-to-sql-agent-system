@@ -162,4 +162,24 @@ def test_query_service_logs_event_forwarding():
     messages, logger_mock = asyncio.run(collect())
 
     assert len(messages) == 1
-    assert logger_mock.bind.called
+    bind_payloads = [call.kwargs for call in logger_mock.bind.call_args_list]
+
+    assert bind_payloads[0]["layer"] == "service"
+    assert bind_payloads[0]["action"] == "query_service_started"
+    assert bind_payloads[0]["query_text"] == "sales by region"
+    assert bind_payloads[0]["status"] == "started"
+
+    assert bind_payloads[1]["layer"] == "service"
+    assert bind_payloads[1]["action"] == "query_service_event_forwarded"
+    assert bind_payloads[1]["query_text"] == "sales by region"
+    assert bind_payloads[1]["status"] == "ok"
+    assert bind_payloads[1]["event_id"] == "evt-completed"
+    assert bind_payloads[1]["event_type"] == "completed"
+    assert bind_payloads[1]["event"]["type"] == "completed"
+
+    assert bind_payloads[2]["layer"] == "service"
+    assert bind_payloads[2]["action"] == "query_service_completed"
+    assert bind_payloads[2]["query_text"] == "sales by region"
+    assert bind_payloads[2]["status"] == "ok"
+    assert bind_payloads[2]["terminal_state"] == "completed"
+    assert "elapsed_ms" in bind_payloads[2]

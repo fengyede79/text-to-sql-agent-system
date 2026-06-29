@@ -207,3 +207,27 @@ def test_query_runtime_and_context_use_embedding_client_protocol():
         == "EmbeddingClient"
     )
     assert inspect.signature(QueryRuntime.__init__).return_annotation == "None"
+
+
+def test_query_runtime_logs_normalized_event_emission():
+    runtime = QueryRuntime(
+        meta_mysql_repository=object(),
+        embedding_client=object(),
+        dw_mysql_repository=object(),
+        column_qdrant_repository=object(),
+        metric_qdrant_repository=object(),
+        value_es_repository=object(),
+        graph_runner=FakeGraphRunner(
+            chunks=[{"type": "progress", "step": "extract_keywords", "status": "running"}]
+        ),
+    )
+
+    async def collect():
+        with patch("app.runtime.query_runtime.logger") as logger_mock:
+            chunks = [chunk async for chunk in runtime.stream("sales by region")]
+            return chunks, logger_mock
+
+    chunks, logger_mock = asyncio.run(collect())
+
+    assert chunks[0]["type"] == "progress"
+    assert logger_mock.bind.called

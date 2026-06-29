@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from time import perf_counter
 from typing import TYPE_CHECKING, Protocol, TypedDict
 
 from app.agent.context import DataAgentContext, EmbeddingClient
+from app.core.log import logger
 from app.events import EventEnvelope, RawGraphChunk, build_completed_event, normalize_graph_chunk
+from app.observability import build_query_event_record, build_query_lifecycle_record
 
 if TYPE_CHECKING:
     from app.repositories.es.value_es_repository import ValueESRepository
@@ -48,6 +51,16 @@ class QueryRuntime:
         self.graph_runner = graph_runner
 
     async def stream(self, query: str) -> AsyncIterator[EventEnvelope]:
+        started = perf_counter()
+        logger.bind(
+            **build_query_lifecycle_record(
+                layer="runtime",
+                action="query_runtime_started",
+                query_text=query,
+                status="started",
+            )
+        ).info("query runtime started")
+
         state = QueryInputState(query=query)
         context = DataAgentContext(
             column_qdrant_repository=self.column_qdrant_repository,
@@ -62,12 +75,47 @@ class QueryRuntime:
             graph_runner = self._default_graph_runner()
             self.graph_runner = graph_runner
 
-        async for chunk in graph_runner.astream(
-            input=state, context=context, stream_mode="custom"
-        ):
-            yield normalize_graph_chunk(chunk)
+        try:
+            async for chunk in graph_runner.astream(
+                input=state, context=context, stream_mode="custom"
+            ):
+                event = normalize_graph_chunk(chunk)
+                logger.bind(
+                    **build_query_event_record(
+                        layer="runtime",
+                        action="query_runtime_event_emitted",
+                        query_text=query,
+                        status="ok",
+                        event=event,
+                    )
+                ).info("query runtime emitted event")
+                yield event
 
-        yield build_completed_event()
+            completed_event = build_completed_event()
+            logger.bind(
+                **build_query_event_record(
+                    layer="runtime",
+                    action="query_runtime_completed",
+                    query_text=query,
+                    status="ok",
+                    event=completed_event,
+                    elapsed_ms=(perf_counter() - started) * 1000,
+                )
+            ).info("query runtime completed")
+            yield completed_event
+        except Exception as exc:
+            elapsed_ms = (perf_counter() - started) * 1000
+            logger.bind(
+                **build_query_lifecycle_record(
+                    layer="runtime",
+                    action="query_runtime_failed",
+                    query_text=query,
+                    status="error",
+                    elapsed_ms=elapsed_ms,
+                    error_message=str(exc),
+                )
+            ).error("query runtime failed")
+            raise
 
     @staticmethod
     def _default_graph_runner() -> GraphRunner:

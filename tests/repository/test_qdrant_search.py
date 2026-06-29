@@ -1,13 +1,15 @@
 """
-Qdrant 仓储层测试
+Qdrant 仓储层冒烟测试
 
-验证 ColumnQdrantRepository 的向量检索功能是否正确
+属于冒烟测试层（第④层），验证 ColumnQdrantRepository 的向量检索功能在真实服务上能否正常工作。
+不是主要回归机制，仅作为基础设施健康检查。
+
+前置条件：
+  - Docker 服务运行（Qdrant、Embedding 服务）
+  - 已运行 build_meta_knowledge.py 构建元数据索引
+  - 无需 LLM API Key
+
 运行方式：uv run python -m tests.repository.test_qdrant_search
-
-测试内容：
-1. 向量检索能否返回结果
-2. 检索结果的格式是否正确
-3. 阈值过滤是否生效
 """
 
 import asyncio

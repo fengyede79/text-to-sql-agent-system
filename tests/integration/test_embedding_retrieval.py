@@ -1,13 +1,15 @@
 """
-Embedding + Qdrant 集成测试
+Embedding + Qdrant 多关键词检索集成冒烟测试
 
-验证 Embedding 向量化 + Qdrant 向量检索 的多关键词检索流程
+属于冒烟测试层（第④层），验证 Embedding 向量化 + Qdrant 向量检索的多关键词流程在真实服务上能否正常工作。
+不是主要回归机制，仅作为端到端基础设施健康检查。
+
+前置条件：
+  - Docker 服务运行（Qdrant、Embedding 服务）
+  - 已运行 build_meta_knowledge.py 构建元数据索引
+  - 无需 LLM API Key
+
 运行方式：uv run python -m tests.integration.test_embedding_retrieval
-
-测试内容：
-1. 多个关键词能否依次向量化和检索
-2. 去重逻辑是否正确
-3. 最终返回的字段列表是否完整
 """
 
 import asyncio

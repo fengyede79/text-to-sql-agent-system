@@ -1,7 +1,15 @@
 """
-Qdrant 连通性测试
+Qdrant 服务可达性冒烟测试
 
-验证 Docker 中的 Qdrant 服务是否正常运行、集合能否访问
+属于冒烟测试层（第④层），仅检查 Qdrant 服务是否正常运行、集合能否访问。
+不是主要回归机制，不验证业务逻辑。
+
+前置条件：
+  - Docker 服务运行（Qdrant）
+  - 已构建元数据索引（集合需存在）
+  - 无需 Embedding 服务（使用随机向量）
+  - 无需 LLM API Key
+
 运行方式：uv run python -m tests.connectivity.test_qdrant_service
 """
 

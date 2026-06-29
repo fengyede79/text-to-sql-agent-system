@@ -1,7 +1,15 @@
 """
-Elasticsearch 连通性测试
+Elasticsearch 服务可达性冒烟测试
 
-验证 Docker 中的 ES 服务是否正常运行、索引能否创建
+属于冒烟测试层（第④层），仅检查 ES 服务是否正常运行、索引能否创建。
+不是主要回归机制，不验证业务逻辑。
+
+前置条件：
+  - Docker 服务运行（Elasticsearch）
+  - 无需元数据索引
+  - 无需 Embedding 服务
+  - 无需 LLM API Key
+
 运行方式：uv run python -m tests.connectivity.test_es_service
 """
 

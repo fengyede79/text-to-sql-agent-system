@@ -1,15 +1,16 @@
 """
-完整字段召回流程集成测试
+完整字段召回流程集成冒烟测试
 
-完整模拟 recall_column 节点的执行流程：
-LLM 关键词扩展 → Embedding 向量化 → Qdrant 向量检索 → 结果去重
+属于冒烟测试层（第④层），完整模拟 recall_column 节点的执行流程：
+LLM 关键词扩展 → Embedding 向量化 → Qdrant 向量检索 → 结果去重。
+不是主要回归机制，仅作为最全面的端到端基础设施健康检查。
+
+前置条件：
+  - Docker 服务运行（Qdrant、Embedding 服务）
+  - 已运行 build_meta_knowledge.py 构建元数据索引
+  - LLM API Key 已配置（需要调用百炼 API 扩展关键词）
 
 运行方式：uv run python -m tests.integration.test_complete_recall_column
-
-测试内容：
-1. LLM 能否正确扩展关键词
-2. 扩展后的关键词能否完成向量化和检索
-3. 最终召回的字段列表是否合理
 """
 
 import asyncio

@@ -1,13 +1,16 @@
 """
-ES 仓储层测试
+ES 仓储层冒烟测试
 
-验证 ValueESRepository 的全文检索功能是否正确
+属于冒烟测试层（第④层），验证 ValueESRepository 的全文检索功能在真实服务上能否正常工作。
+不是主要回归机制，仅作为基础设施健康检查。
+
+前置条件：
+  - Docker 服务运行（Elasticsearch）
+  - 已运行 build_meta_knowledge.py 构建元数据索引
+  - 无需 Embedding 服务
+  - 无需 LLM API Key
+
 运行方式：uv run python -m tests.repository.test_es_search
-
-测试内容：
-1. ES 全文检索能否返回结果
-2. 检索结果的格式是否正确
-3. 阈值过滤是否生效
 """
 
 import asyncio

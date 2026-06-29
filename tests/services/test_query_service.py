@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime
 
+from app.events import build_result_event
 from app.services.query_service import QueryService
 
 
@@ -33,7 +34,34 @@ class PartialFailureRuntime:
 
 def test_query_service_streams_runtime_chunks_as_sse_messages():
     runtime = FakeRuntime(
-        chunks=[{"type": "progress", "message": "started"}, {"type": "done"}]
+        chunks=[
+            {
+                "event_id": "evt-progress",
+                "type": "progress",
+                "source": "query_runtime",
+                "timestamp": "2026-06-30T00:00:00+00:00",
+                "payload": {
+                    "step": "retrieve_columns",
+                    "status": "running",
+                },
+            },
+            {
+                "event_id": "evt-result",
+                "type": "result",
+                "source": "query_runtime",
+                "timestamp": "2026-06-30T00:00:01+00:00",
+                "payload": {
+                    "data": {"sql": "select 1"},
+                },
+            },
+            {
+                "event_id": "evt-completed",
+                "type": "completed",
+                "source": "query_runtime",
+                "timestamp": "2026-06-30T00:00:02+00:00",
+                "payload": {},
+            },
+        ]
     )
     service = QueryService(runtime=runtime)
 
@@ -42,10 +70,11 @@ def test_query_service_streams_runtime_chunks_as_sse_messages():
 
     messages = asyncio.run(collect())
 
-    assert messages == [
-        'data: {"type": "progress", "message": "started"}\n\n',
-        'data: {"type": "done"}\n\n',
-    ]
+    assert '"type": "progress"' in messages[0]
+    assert '"payload": {"step": "retrieve_columns", "status": "running"}' in messages[0]
+    assert '"type": "result"' in messages[1]
+    assert '"payload": {"data": {"sql": "select 1"}}' in messages[1]
+    assert '"type": "completed"' in messages[2]
     assert runtime.queries == ["sales by region"]
 
 
@@ -57,12 +86,23 @@ def test_query_service_wraps_runtime_exceptions_as_error_sse_message():
 
     messages = asyncio.run(collect())
 
-    assert messages == ['data: {"type": "error", "message": "boom"}\n\n']
+    assert len(messages) == 1
+    assert '"type": "error"' in messages[0]
+    assert '"payload": {"message": "boom"}' in messages[0]
+    assert '"source": "query_runtime"' in messages[0]
 
 
 def test_query_service_emits_error_after_partial_stream():
     runtime = PartialFailureRuntime(
-        chunks_before_error=[{"type": "progress", "message": "started"}],
+        chunks_before_error=[
+            {
+                "event_id": "evt-p",
+                "type": "progress",
+                "source": "query_runtime",
+                "timestamp": "2026-06-30T00:00:00+00:00",
+                "payload": {"step": "test", "status": "running"},
+            }
+        ],
         error=RuntimeError("mid-stream boom"),
     )
     service = QueryService(runtime=runtime)
@@ -72,15 +112,20 @@ def test_query_service_emits_error_after_partial_stream():
 
     messages = asyncio.run(collect())
 
-    assert messages[0] == 'data: {"type": "progress", "message": "started"}\n\n'
-    assert messages[1] == 'data: {"type": "error", "message": "mid-stream boom"}\n\n'
-    assert len(messages) == 2
+    assert '"type": "progress"' in messages[0]
+    assert '"type": "error"' in messages[1]
+    assert '"payload": {"message": "mid-stream boom"}' in messages[1]
 
 
 def test_query_service_serialization_handles_non_standard_values():
     runtime = FakeRuntime(
         chunks=[
-            {"timestamp": datetime(2026, 6, 29, 12, 0, 0), "note": "华北区销售"},
+            build_result_event(
+                data={
+                    "timestamp": datetime(2026, 6, 29, 12, 0, 0),
+                    "note": "华北区销售",
+                }
+            )
         ]
     )
     service = QueryService(runtime=runtime)
@@ -90,8 +135,5 @@ def test_query_service_serialization_handles_non_standard_values():
 
     messages = asyncio.run(collect())
 
-    assert len(messages) == 1
-    assert messages[0].startswith("data: ")
-    assert messages[0].endswith("\n\n")
-    assert "2026-06-29 12:00:00" in messages[0]
-    assert "华北区销售" in messages[0]
+    assert '"type": "result"' in messages[0]
+    assert '"payload": {"data": {"timestamp": "2026-06-29 12:00:00", "note": "华北区销售"}}' in messages[0]

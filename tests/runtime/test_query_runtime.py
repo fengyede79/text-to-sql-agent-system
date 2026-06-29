@@ -38,7 +38,17 @@ def test_query_runtime_builds_state_and_context_and_streams_graph_chunks():
     metric_qdrant_repository = object()
     value_es_repository = object()
     fake_runner = FakeGraphRunner(
-        chunks=[{"type": "progress", "message": "started"}, {"type": "done"}]
+        chunks=[
+            {
+                "type": "progress",
+                "step": "retrieve_columns",
+                "status": "running",
+            },
+            {
+                "type": "result",
+                "data": {"sql": "select 1"},
+            },
+        ]
     )
 
     runtime = QueryRuntime(
@@ -56,7 +66,15 @@ def test_query_runtime_builds_state_and_context_and_streams_graph_chunks():
 
     chunks = asyncio.run(collect())
 
-    assert chunks == [{"type": "progress", "message": "started"}, {"type": "done"}]
+    assert chunks[0]["type"] == "progress"
+    assert chunks[0]["payload"] == {
+        "step": "retrieve_columns",
+        "status": "running",
+    }
+    assert chunks[1]["type"] == "result"
+    assert chunks[1]["payload"] == {"data": {"sql": "select 1"}}
+    assert chunks[2]["type"] == "completed"
+    assert chunks[2]["payload"] == {}
     assert len(fake_runner.calls) == 1
 
     call = fake_runner.calls[0]
@@ -87,7 +105,9 @@ def test_query_runtime_delays_default_graph_runner_resolution_until_stream():
 
     assert "app.agent.graph" not in sys.modules
 
-    fake_runner = FakeGraphRunner(chunks=[{"type": "done"}])
+    fake_runner = FakeGraphRunner(
+        chunks=[{"type": "progress", "step": "test", "status": "running"}]
+    )
 
     async def collect():
         with patch.object(
@@ -99,7 +119,7 @@ def test_query_runtime_delays_default_graph_runner_resolution_until_stream():
 
     chunks = asyncio.run(collect())
 
-    assert chunks == [{"type": "done"}]
+    assert chunks[0]["type"] == "progress"
     assert runtime.graph_runner is fake_runner
 
 
@@ -139,7 +159,9 @@ def test_query_runtime_caches_default_graph_runner_after_first_stream():
         value_es_repository=object(),
     )
 
-    fake_runner = FakeGraphRunner(chunks=[{"type": "done"}])
+    fake_runner = FakeGraphRunner(
+        chunks=[{"type": "progress", "step": "test", "status": "running"}]
+    )
 
     async def run_twice():
         with patch.object(
@@ -153,6 +175,27 @@ def test_query_runtime_caches_default_graph_runner_after_first_stream():
 
     mock.assert_called_once_with()
     assert runtime.graph_runner is fake_runner
+
+
+def test_query_runtime_appends_completed_event_after_graph_stream_finishes():
+    runtime = QueryRuntime(
+        meta_mysql_repository=object(),
+        embedding_client=object(),
+        dw_mysql_repository=object(),
+        column_qdrant_repository=object(),
+        metric_qdrant_repository=object(),
+        value_es_repository=object(),
+        graph_runner=FakeGraphRunner(chunks=[]),
+    )
+
+    async def collect():
+        return [chunk async for chunk in runtime.stream("sales by region")]
+
+    chunks = asyncio.run(collect())
+
+    assert len(chunks) == 1
+    assert chunks[0]["type"] == "completed"
+    assert chunks[0]["payload"] == {}
 
 
 def test_query_runtime_and_context_use_embedding_client_protocol():

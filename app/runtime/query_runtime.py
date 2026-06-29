@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from typing import TYPE_CHECKING, Any, Protocol, TypedDict
+from typing import TYPE_CHECKING, Protocol, TypedDict
 
 from app.agent.context import DataAgentContext, EmbeddingClient
+from app.events import EventEnvelope, RawGraphChunk, build_completed_event, normalize_graph_chunk
 
 if TYPE_CHECKING:
     from app.repositories.es.value_es_repository import ValueESRepository
@@ -24,7 +25,7 @@ class QueryInputState(TypedDict):
 class GraphRunner(Protocol):
     async def astream(
         self, *, input: QueryInputState, context: DataAgentContext, stream_mode: str
-    ) -> AsyncIterator[Any]: ...
+    ) -> AsyncIterator[RawGraphChunk]: ...
 
 
 class QueryRuntime:
@@ -46,7 +47,7 @@ class QueryRuntime:
         self.value_es_repository = value_es_repository
         self.graph_runner = graph_runner
 
-    async def stream(self, query: str) -> AsyncIterator[Any]:
+    async def stream(self, query: str) -> AsyncIterator[EventEnvelope]:
         state = QueryInputState(query=query)
         context = DataAgentContext(
             column_qdrant_repository=self.column_qdrant_repository,
@@ -64,7 +65,9 @@ class QueryRuntime:
         async for chunk in graph_runner.astream(
             input=state, context=context, stream_mode="custom"
         ):
-            yield chunk
+            yield normalize_graph_chunk(chunk)
+
+        yield build_completed_event()
 
     @staticmethod
     def _default_graph_runner() -> GraphRunner:

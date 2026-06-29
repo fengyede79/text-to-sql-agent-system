@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime
+from unittest.mock import patch
 
 from app.events import build_result_event
 from app.services.query_service import QueryService
@@ -137,3 +138,28 @@ def test_query_service_serialization_handles_non_standard_values():
 
     assert '"type": "result"' in messages[0]
     assert '"payload": {"data": {"timestamp": "2026-06-29 12:00:00", "note": "华北区销售"}}' in messages[0]
+
+
+def test_query_service_logs_event_forwarding():
+    runtime = FakeRuntime(
+        chunks=[
+            {
+                "event_id": "evt-completed",
+                "type": "completed",
+                "source": "query_runtime",
+                "timestamp": "2026-06-30T00:00:02+00:00",
+                "payload": {},
+            },
+        ]
+    )
+    service = QueryService(runtime=runtime)
+
+    async def collect():
+        with patch("app.services.query_service.logger") as logger_mock:
+            messages = [message async for message in service.query("sales by region")]
+            return messages, logger_mock
+
+    messages, logger_mock = asyncio.run(collect())
+
+    assert len(messages) == 1
+    assert logger_mock.bind.called

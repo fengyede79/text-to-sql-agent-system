@@ -24,47 +24,100 @@ def _normalize_score(raw_score: float | None) -> float:
     return max(0.0, min(1.0, raw_score))
 
 
+def _match_count(candidate: RetrievalCandidate) -> int:
+    return int(candidate.sql_hints.get("match_count", 0) or 0)
+
+
+def _has_metric_support(candidate: RetrievalCandidate) -> bool:
+    supported = candidate.sql_hints.get("supported_column_ids", [])
+    return bool(supported)
+
+
+def _has_missing_metadata(candidate: RetrievalCandidate) -> bool:
+    if candidate.candidate_type == "value":
+        return candidate.bound_column_name is None or candidate.sql_hints.get("table_id") is None
+    if candidate.candidate_type == "column":
+        return candidate.sql_hints.get("table_id") is None
+    return False
+
+
+def _selection_score(candidate: RetrievalCandidate, policy: RetrievalSelectionPolicy) -> float:
+    normalized = _normalize_score(candidate.raw_score)
+    score = normalized * policy.type_weights[candidate.candidate_type]
+    score += min(_match_count(candidate), 3) * policy.match_count_bonus
+    if candidate.candidate_type == "value" and candidate.bound_column_name is not None:
+        score += policy.bound_value_bonus
+    if candidate.candidate_type == "metric" and _has_metric_support(candidate):
+        score += policy.metric_support_bonus
+    if _has_missing_metadata(candidate):
+        score -= policy.metadata_missing_penalty
+    if candidate.candidate_type == "value" and candidate.bound_column_name is None:
+        score -= policy.unbound_value_penalty
+    return score
+
+
 def _metric_candidates(
-    metric_infos: list[MetricInfo], recalled_metric_hits: dict[str, dict]
+    metric_infos: list[MetricInfo],
+    recalled_metric_hits: dict[str, dict],
+    columns_by_id: dict[str, ColumnInfo],
 ) -> list[RetrievalCandidate]:
-    return [
-        RetrievalCandidate(
-            candidate_type="metric",
-            source_node="recall_metric",
-            entity_id=metric.id,
-            entity_name=metric.name,
-            table_name=None,
-            raw_score=recalled_metric_hits.get(metric.id, {}).get("score"),
-            match_signals=["metric_recall_hit", "backend_score_available"],
-            evidence=[metric.description],
-            sql_hints={"relevant_columns": metric.relevant_columns, "alias": metric.alias},
+    candidates: list[RetrievalCandidate] = []
+    for metric in metric_infos:
+        supported_column_ids = [
+            column_id
+            for column_id in metric.relevant_columns
+            if column_id in columns_by_id
+        ]
+        hit = recalled_metric_hits.get(metric.id, {})
+        candidates.append(
+            RetrievalCandidate(
+                candidate_type="metric",
+                source_node="recall_metric",
+                entity_id=metric.id,
+                entity_name=metric.name,
+                table_name=None,
+                raw_score=hit.get("score"),
+                match_signals=["metric_recall_hit", "backend_score_available"],
+                evidence=[metric.description],
+                sql_hints={
+                    "relevant_columns": metric.relevant_columns,
+                    "alias": metric.alias,
+                    "supported_column_ids": supported_column_ids,
+                    "match_count": hit.get("match_count", 0),
+                    "matched_keywords": hit.get("matched_keywords", []),
+                },
+            )
         )
-        for metric in metric_infos
-    ]
+    return candidates
 
 
 def _column_candidates(
     column_infos: list[ColumnInfo], recalled_column_hits: dict[str, dict]
 ) -> list[RetrievalCandidate]:
-    return [
-        RetrievalCandidate(
-            candidate_type="column",
-            source_node="recall_column",
-            entity_id=column.id,
-            entity_name=column.name,
-            table_name=column.name,
-            raw_score=recalled_column_hits.get(column.id, {}).get("score"),
-            match_signals=["column_recall_hit", "backend_score_available"],
-            evidence=[column.description],
-            sql_hints={
-                "role": column.role,
-                "examples": column.examples,
-                "alias": column.alias,
-                "table_id": column.table_id,
-            },
+    candidates: list[RetrievalCandidate] = []
+    for column in column_infos:
+        hit = recalled_column_hits.get(column.id, {})
+        candidates.append(
+            RetrievalCandidate(
+                candidate_type="column",
+                source_node="recall_column",
+                entity_id=column.id,
+                entity_name=column.name,
+                table_name=column.name,
+                raw_score=hit.get("score"),
+                match_signals=["column_recall_hit", "backend_score_available"],
+                evidence=[column.description],
+                sql_hints={
+                    "role": column.role,
+                    "examples": column.examples,
+                    "alias": column.alias,
+                    "table_id": column.table_id,
+                    "match_count": hit.get("match_count", 0),
+                    "matched_keywords": hit.get("matched_keywords", []),
+                },
+            )
         )
-        for column in column_infos
-    ]
+    return candidates
 
 
 def _value_candidates(
@@ -75,6 +128,7 @@ def _value_candidates(
     candidates: list[RetrievalCandidate] = []
     for value in value_infos:
         bound_column = columns_by_id.get(value.column_id)
+        hit = recalled_value_hits.get(value.id, {})
         candidates.append(
             RetrievalCandidate(
                 candidate_type="value",
@@ -82,12 +136,14 @@ def _value_candidates(
                 entity_id=value.id,
                 entity_name=value.value,
                 table_name=bound_column.name if bound_column else None,
-                raw_score=recalled_value_hits.get(value.id, {}).get("score"),
+                raw_score=hit.get("score"),
                 match_signals=["value_recall_hit", "backend_score_available"],
                 evidence=[value.value],
                 sql_hints={
                     "column_id": value.column_id,
                     "table_id": bound_column.table_id if bound_column else None,
+                    "match_count": hit.get("match_count", 0),
+                    "matched_keywords": hit.get("matched_keywords", []),
                 },
                 bound_column_name=bound_column.name if bound_column else None,
             )
@@ -150,11 +206,8 @@ async def _backfill_key_columns(
 def _apply_policy(candidates: list[RetrievalCandidate], policy: RetrievalSelectionPolicy) -> list[RetrievalCandidate]:
     for candidate in candidates:
         candidate.normalized_score = _normalize_score(candidate.raw_score)
-        candidate.selection_score = (
-            candidate.normalized_score * policy.type_weights[candidate.candidate_type]
-        )
+        candidate.selection_score = _selection_score(candidate, policy)
         if candidate.candidate_type == "value" and candidate.bound_column_name is None:
-            candidate.selection_score -= 0.25
             candidate.dropped_reason = "unbound_value"
     return sorted(candidates, key=lambda item: item.selection_score or 0.0, reverse=True)
 
@@ -221,7 +274,7 @@ async def retrieval_selection(state: DataAgentState, runtime: Runtime[DataAgentC
         retrieved_columns = list(columns_by_id.values())
 
         metric_candidates = _apply_policy(
-            _metric_candidates(retrieved_metrics, recalled_metric_hits),
+            _metric_candidates(retrieved_metrics, recalled_metric_hits, columns_by_id),
             policy,
         )
         column_candidates = _apply_policy(

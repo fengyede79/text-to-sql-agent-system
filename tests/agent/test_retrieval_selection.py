@@ -1,9 +1,15 @@
+import asyncio
+from types import SimpleNamespace
+
 from app.agent.recall_result_types import ColumnRecallHit, MetricRecallHit, ValueRecallHit
 from app.agent.retrieval_selection_types import (
     RetrievalCandidate,
     RetrievalSelectionPolicy,
     RetrievalSelectionResult,
 )
+from app.repositories.es.value_es_repository import ValueESRepository
+from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
+from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
 
 
 def test_recall_hits_keep_entity_and_backend_score_together():
@@ -78,3 +84,68 @@ def test_retrieval_selection_result_keeps_structured_outputs_and_prompt_context(
 
     assert result.selection_summary["selected_total"] == 0
     assert result.prompt_context.startswith("Resolved Metrics:")
+
+
+class _QdrantClient:
+    async def query_points(self, **kwargs):
+        return SimpleNamespace(
+            points=[
+                SimpleNamespace(
+                    id="col-region",
+                    score=0.88,
+                    payload={
+                        "id": "col-region",
+                        "name": "region_name",
+                        "type": "string",
+                        "role": "dimension",
+                        "examples": [],
+                        "description": "区域名称",
+                        "alias": ["地区"],
+                        "table_id": "table-region",
+                    },
+                )
+            ]
+        )
+
+
+class _ESClient:
+    async def search(self, **kwargs):
+        return {
+            "hits": {
+                "hits": [
+                    {
+                        "_score": 1.37,
+                        "_source": {
+                            "id": "value-north",
+                            "value": "华北",
+                            "column_id": "col-region",
+                        },
+                    }
+                ]
+            }
+        }
+
+
+def test_qdrant_repositories_return_hits_with_scores():
+    async def _run():
+        column_repo = ColumnQdrantRepository(_QdrantClient())
+        metric_repo = MetricQdrantRepository(_QdrantClient())
+        column_hits = await column_repo.search_with_scores([0.1, 0.2])
+        metric_hits = await metric_repo.search_with_scores([0.1, 0.2])
+        return column_hits, metric_hits
+
+    column_hits, metric_hits = asyncio.run(_run())
+
+    assert column_hits[0].score == 0.88
+    assert metric_hits[0].score == 0.88
+
+
+def test_es_repository_returns_hits_with_scores():
+    async def _run():
+        repo = ValueESRepository(_ESClient())
+        return await repo.search_with_scores("华北")
+
+    value_hits = asyncio.run(_run())
+
+    assert value_hits[0].score == 1.37
+    assert value_hits[0].payload["column_id"] == "col-region"

@@ -6,6 +6,8 @@
 实现路径和字段/指标召回不同：关键词扩展 -> Elasticsearch 全文检索 -> ValueInfo 去重
 """
 
+from dataclasses import asdict
+
 from langchain_core.output_parsers import JsonOutputParser
 from langchain_core.prompts import PromptTemplate
 from langgraph.runtime import Runtime
@@ -51,20 +53,24 @@ async def recall_value(state: DataAgentState, runtime: Runtime[DataAgentContext]
         keywords = set(keywords + result)
 
         # 用 ValueInfo.id 去重，避免多个关键词命中同一条字段值记录
+        value_hits_map = {}
         value_infos_map: dict[str, ValueInfo] = {}
         for keyword in keywords:
-            current_value_infos: list[ValueInfo] = await value_es_repository.search(
-                keyword
-            )
-            for current_value_info in current_value_infos:
-                if current_value_info.id not in value_infos_map:
-                    value_infos_map[current_value_info.id] = current_value_info
+            current_hits = await value_es_repository.search_with_scores(keyword)
+            for hit in current_hits:
+                if hit.entity_id not in value_hits_map or hit.score > value_hits_map[hit.entity_id].score:
+                    value_hits_map[hit.entity_id] = hit
+                    value_infos_map[hit.entity_id] = ValueInfo(**hit.payload)
 
-        # 写回 state 的是去重后的字段值实体，后续合并节点再决定如何组织上下文
+        # 写回 state 的是去重后的字段值实体和带得分的 hit 列表
         retrieved_value_infos: list[ValueInfo] = list(value_infos_map.values())
+        recalled_value_hits = [asdict(hit) for hit in value_hits_map.values()]
         logger.info(f"检索到字段取值：{list(value_infos_map.keys())}")
         writer({"type": "progress", "step": step, "status": "success"})
-        return {"retrieved_value_infos": retrieved_value_infos}
+        return {
+            "retrieved_value_infos": retrieved_value_infos,
+            "recalled_value_hits": recalled_value_hits,
+        }
     except Exception as e:
         import traceback
         import sys

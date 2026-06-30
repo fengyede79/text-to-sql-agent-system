@@ -11,6 +11,7 @@ from qdrant_client import AsyncQdrantClient
 from qdrant_client.http.models import PointStruct
 from qdrant_client.models import Distance, VectorParams
 
+from app.agent.recall_result_types import ColumnRecallHit
 from app.conf.app_config import app_config
 from app.entities.column_info import ColumnInfo
 
@@ -50,15 +51,33 @@ class ColumnQdrantRepository:
                 collection_name=self.collection_name, points=points[i : i + batch_size]
             )
 
-    async def search(
+    async def search_with_scores(
         self, embedding: list[float], score_threshold: float = 0.6, limit: int = 20
-    ) -> list[ColumnInfo]:
-        """按向量相似度检索字段元数据，并还原为 ColumnInfo 实体"""
+    ) -> list[ColumnRecallHit]:
+        """按向量相似度检索字段元数据，并还原为带后端得分的 ColumnRecallHit"""
         result = await self.client.query_points(
             collection_name=self.collection_name,
             query=embedding,
             limit=limit,
             score_threshold=score_threshold,
         )
-        # Qdrant 只保存字段元数据 payload，业务层继续使用 ColumnInfo
-        return [ColumnInfo(**point.payload) for point in result.points]
+        return [
+            ColumnRecallHit(
+                entity_id=point.payload["id"],
+                entity_name=point.payload["name"],
+                score=point.score,
+                payload=point.payload,
+            )
+            for point in result.points
+        ]
+
+    async def search(
+        self, embedding: list[float], score_threshold: float = 0.6, limit: int = 20
+    ) -> list[ColumnInfo]:
+        """按向量相似度检索字段元数据，并还原为 ColumnInfo 实体"""
+        hits = await self.search_with_scores(
+            embedding,
+            score_threshold=score_threshold,
+            limit=limit,
+        )
+        return [ColumnInfo(**hit.payload) for hit in hits]

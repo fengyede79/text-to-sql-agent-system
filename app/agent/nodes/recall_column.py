@@ -6,6 +6,8 @@
 本章的主线是：关键词扩展 -> Embedding -> Qdrant 相似度检索 -> ColumnInfo 去重
 """
 
+from dataclasses import asdict
+
 from langchain_core.output_parsers import JsonOutputParser
 from langchain_core.prompts import PromptTemplate
 from langgraph.runtime import Runtime
@@ -56,22 +58,26 @@ async def recall_column(state: DataAgentState, runtime: Runtime[DataAgentContext
         keywords = set(keywords + result)
 
         # 用字段 id 做唯一键，因为多个关键词、同一字段的多个向量点都可能命中同一个字段
+        column_hits_map = {}
         column_info_map: dict[str, ColumnInfo] = {}
         for keyword in keywords:
             # 查询词必须先转成向量，才能和第 9 章写入 Qdrant 的字段向量做相似度检索
             embedding = await embedding_client.embed_query(keyword)
-            current_column_infos: list[
-                ColumnInfo
-            ] = await column_qdrant_repository.search(embedding)
-            for column_info in current_column_infos:
-                if column_info.id not in column_info_map:
-                    column_info_map[column_info.id] = column_info
+            current_hits = await column_qdrant_repository.search_with_scores(embedding)
+            for hit in current_hits:
+                if hit.entity_id not in column_hits_map or hit.score > column_hits_map[hit.entity_id].score:
+                    column_hits_map[hit.entity_id] = hit
+                    column_info_map[hit.entity_id] = ColumnInfo(**hit.payload)
 
-        # 写回 state 的是去重后的 ColumnInfo 列表，不暴露 Qdrant 原始 point 结构
+        # 写回 state 的是去重后的 ColumnInfo 列表和带得分的 hit 列表
         retrieved_column_infos: list[ColumnInfo] = list(column_info_map.values())
+        recalled_column_hits = [asdict(hit) for hit in column_hits_map.values()]
 
         writer({"type": "progress", "step": step, "status": "success"})
-        return {"retrieved_column_infos": retrieved_column_infos}
+        return {
+            "retrieved_column_infos": retrieved_column_infos,
+            "recalled_column_hits": recalled_column_hits,
+        }
     except Exception as e:
         import traceback
         import sys

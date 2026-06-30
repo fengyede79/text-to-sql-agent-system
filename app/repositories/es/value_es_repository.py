@@ -11,6 +11,7 @@ from dataclasses import asdict
 
 from elasticsearch import AsyncElasticsearch
 
+from app.agent.recall_result_types import ValueRecallHit
 from app.entities.value_info import ValueInfo
 
 
@@ -58,18 +59,33 @@ class ValueESRepository:
                 batch_operations.append(asdict(value_info))
             await self.client.bulk(operations=batch_operations)
 
+    async def search_with_scores(
+        self, keyword: str, score_threshold: float = 0.6, limit: int = 20
+    ) -> list[ValueRecallHit]:
+        """按关键词全文检索字段取值，并还原为带后端得分的 ValueRecallHit"""
+        resp = await self.client.search(
+            index=self.index_name,
+            query={"match": {"value": keyword}},
+            size=limit,
+            min_score=score_threshold,
+        )
+        return [
+            ValueRecallHit(
+                entity_id=hit["_source"]["id"],
+                entity_name=hit["_source"]["value"],
+                score=hit["_score"],
+                payload=hit["_source"],
+            )
+            for hit in resp["hits"]["hits"]
+        ]
+
     async def search(
         self, keyword: str, score_threshold: float = 0.6, limit: int = 20
     ) -> list[ValueInfo]:
         """按关键词全文检索字段取值，并还原为 ValueInfo 实体"""
-
-        resp = await self.client.search(
-            index=self.index_name,
-            # value 字段启用了 IK 分词，match 查询可以处理中文短语和枚举值匹配
-            query={"match": {"value": keyword}},
-            size=limit,
-            # 过滤掉相关度过低的命中，避免把明显无关的取值带入后续上下文
-            min_score=score_threshold,
+        hits = await self.search_with_scores(
+            keyword,
+            score_threshold=score_threshold,
+            limit=limit,
         )
-        # ES 文档 _source 中保存的是 ValueInfo 的字段结构，业务层继续使用实体对象
-        return [ValueInfo(**hit["_source"]) for hit in resp["hits"]["hits"]]
+        return [ValueInfo(**hit.payload) for hit in hits]

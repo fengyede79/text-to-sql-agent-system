@@ -10,6 +10,7 @@
 from qdrant_client import AsyncQdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
 
+from app.agent.recall_result_types import MetricRecallHit
 from app.conf.app_config import app_config
 from app.entities.metric_info import MetricInfo
 
@@ -52,16 +53,33 @@ class MetricQdrantRepository:
                 collection_name=self.collection_name, points=points[i : i + batch_size]
             )
 
-    async def search(
+    async def search_with_scores(
         self, embedding: list[float], score_threshold: float = 0.6, limit: int = 20
-    ) -> list[MetricInfo]:
-        """按向量相似度检索指标元数据，并还原为 MetricInfo 实体"""
-
+    ) -> list[MetricRecallHit]:
+        """按向量相似度检索指标元数据，并还原为带后端得分的 MetricRecallHit"""
         result = await self.client.query_points(
             collection_name=self.collection_name,
             query=embedding,
             limit=limit,
             score_threshold=score_threshold,
         )
-        # Qdrant point 的 payload 中保存的是指标元数据，业务层继续使用 MetricInfo
-        return [MetricInfo(**point.payload) for point in result.points]
+        return [
+            MetricRecallHit(
+                entity_id=point.payload["id"],
+                entity_name=point.payload["name"],
+                score=point.score,
+                payload=point.payload,
+            )
+            for point in result.points
+        ]
+
+    async def search(
+        self, embedding: list[float], score_threshold: float = 0.6, limit: int = 20
+    ) -> list[MetricInfo]:
+        """按向量相似度检索指标元数据，并还原为 MetricInfo 实体"""
+        hits = await self.search_with_scores(
+            embedding,
+            score_threshold=score_threshold,
+            limit=limit,
+        )
+        return [MetricInfo(**hit.payload) for hit in hits]

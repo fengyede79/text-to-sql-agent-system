@@ -6,6 +6,8 @@
 实现路径和字段召回类似：关键词扩展 -> Embedding -> Qdrant 相似度检索 -> MetricInfo 去重
 """
 
+from dataclasses import asdict
+
 from langchain_core.output_parsers import JsonOutputParser
 from langchain_core.prompts import PromptTemplate
 from langgraph.runtime import Runtime
@@ -56,22 +58,26 @@ async def recall_metric(state: DataAgentState, runtime: Runtime[DataAgentContext
         keywords = set(keywords + result)
 
         # 用指标 id 做唯一键，避免多个关键词命中同一个指标时重复写入 state
+        metric_hits_map = {}
         metric_info_map: dict[str, MetricInfo] = {}
         for keyword in keywords:
             # 指标库是向量集合，查询词必须先 Embedding 成 query vector
             embedding = await embedding_client.embed_query(keyword)
-            current_metric_infos: list[
-                MetricInfo
-            ] = await metric_qdrant_repository.search(embedding)
-            for metric_info in current_metric_infos:
-                if metric_info.id not in metric_info_map:
-                    metric_info_map[metric_info.id] = metric_info
+            current_hits = await metric_qdrant_repository.search_with_scores(embedding)
+            for hit in current_hits:
+                if hit.entity_id not in metric_hits_map or hit.score > metric_hits_map[hit.entity_id].score:
+                    metric_hits_map[hit.entity_id] = hit
+                    metric_info_map[hit.entity_id] = MetricInfo(**hit.payload)
 
-        # 写回 state 的是业务实体列表，后续过滤节点不需要关心 Qdrant 原始 point 结构
+        # 写回 state 的是业务实体列表和带得分的 hit 列表
         retrieved_metric_infos: list[MetricInfo] = list(metric_info_map.values())
+        recalled_metric_hits = [asdict(hit) for hit in metric_hits_map.values()]
         logger.info(f"检索到指标信息：{list(metric_info_map.keys())}")
         writer({"type": "progress", "step": step, "status": "success"})
-        return {"retrieved_metric_infos": retrieved_metric_infos}
+        return {
+            "retrieved_metric_infos": retrieved_metric_infos,
+            "recalled_metric_hits": recalled_metric_hits,
+        }
     except Exception as e:
         import traceback
         import sys

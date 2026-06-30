@@ -13,10 +13,12 @@ from langgraph.graph import StateGraph
 
 from app.agent.context import DataAgentContext
 from app.agent.nodes.add_extra_context import add_extra_context
+from app.agent.nodes.classify_sql_failure import classify_sql_failure
 from app.agent.nodes.correct_sql import correct_sql
 from app.agent.nodes.extract_keywords import extract_keywords
 from app.agent.nodes.filter_metric import filter_metric
 from app.agent.nodes.filter_table import filter_table
+from app.agent.nodes.finalize_sql_result import finalize_sql_result
 from app.agent.nodes.generate_sql import generate_sql
 from app.agent.nodes.retrieval_selection import retrieval_selection
 from app.agent.nodes.recall_column import recall_column
@@ -40,8 +42,10 @@ graph_builder.add_node("filter_table", filter_table)
 graph_builder.add_node("add_extra_context", add_extra_context)
 graph_builder.add_node("generate_sql", generate_sql)
 graph_builder.add_node("validate_sql", validate_sql)
+graph_builder.add_node("classify_sql_failure", classify_sql_failure)
 graph_builder.add_node("correct_sql", correct_sql)
 graph_builder.add_node("run_sql", run_sql)
+graph_builder.add_node("finalize_sql_result", finalize_sql_result)
 
 # Start by extracting search terms from the incoming question.
 graph_builder.add_edge(START, "extract_keywords")
@@ -66,14 +70,43 @@ graph_builder.add_edge("filter_metric", "add_extra_context")
 graph_builder.add_edge("add_extra_context", "generate_sql")
 graph_builder.add_edge("generate_sql", "validate_sql")
 
-# Execute valid SQL directly; otherwise route through correction first.
+# SQL failure-aware correction chain:
+# validate_sql -> run_sql (if valid) or classify_sql_failure (if invalid)
 graph_builder.add_conditional_edges(
     source="validate_sql",
-    path=lambda state: "run_sql" if state["error"] is None else "correct_sql",
-    path_map={"run_sql": "run_sql", "correct_sql": "correct_sql"},
+    path=lambda state: "classify_sql_failure"
+    if state["sql_validation_result"]["is_valid"] is False
+    else "run_sql",
+    path_map={
+        "classify_sql_failure": "classify_sql_failure",
+        "run_sql": "run_sql",
+    },
 )
-graph_builder.add_edge("correct_sql", "run_sql")
-graph_builder.add_edge("run_sql", END)
+# run_sql -> finalize (if succeeded) or classify (if failed)
+graph_builder.add_conditional_edges(
+    source="run_sql",
+    path=lambda state: "classify_sql_failure"
+    if state["sql_execution_result"]["status"] == "failed"
+    else "finalize_sql_result",
+    path_map={
+        "classify_sql_failure": "classify_sql_failure",
+        "finalize_sql_result": "finalize_sql_result",
+    },
+)
+# classify -> correct_sql (if retryable) or finalize (if not)
+graph_builder.add_conditional_edges(
+    source="classify_sql_failure",
+    path=lambda state: "correct_sql"
+    if state["sql_classifier_result"]["retryable"] is True
+    else "finalize_sql_result",
+    path_map={
+        "correct_sql": "correct_sql",
+        "finalize_sql_result": "finalize_sql_result",
+    },
+)
+# correct_sql -> validate_sql (re-validate after repair)
+graph_builder.add_edge("correct_sql", "validate_sql")
+graph_builder.add_edge("finalize_sql_result", END)
 
 # Compile the graph once so the runtime can reuse it as the execution entrypoint.
 graph = graph_builder.compile()

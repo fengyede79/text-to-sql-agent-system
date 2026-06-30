@@ -230,3 +230,81 @@ def test_correct_sql_records_repair_attempt_and_updates_current_sql():
     assert result["current_sql"] == "select region_name from fact_order"
     assert result["sql_repair_count"] == 1
     assert result["sql_repair_history"][0]["failure_class"] == "identifier_error"
+
+
+from app.agent.graph import graph
+from unittest.mock import AsyncMock, MagicMock
+
+
+class _DWChainRepository:
+    def __init__(self):
+        self.run_calls = 0
+
+    async def validate(self, sql):
+        return None
+
+    async def run(self, sql):
+        self.run_calls += 1
+        if self.run_calls == 1:
+            raise Exception("Unknown column 'region'")
+        return [{"gmv": 100}]
+
+    async def get_db_info(self):
+        return {"dialect": "mysql", "version": "8.0"}
+
+
+def test_graph_repairs_retryable_identifier_failure_and_finishes_successfully():
+    dw_repo = _DWChainRepository()
+    runtime_context = {
+        "meta_mysql_repository": MagicMock(),
+        "dw_mysql_repository": dw_repo,
+        "embedding_client": AsyncMock(),
+        "column_qdrant_repository": AsyncMock(),
+        "metric_qdrant_repository": AsyncMock(),
+        "value_es_repository": AsyncMock(),
+    }
+    state = {
+        "query": "GMV by region",
+        "keywords": [],
+        "retrieved_column_infos": [],
+        "retrieved_metric_infos": [],
+        "retrieved_value_infos": [],
+        "recalled_metric_hits": [],
+        "recalled_column_hits": [],
+        "recalled_value_hits": [],
+        "metric_candidates": [],
+        "column_candidates": [],
+        "value_candidates": [],
+        "table_candidates": [],
+        "retrieval_selection_result": {
+            "selected_metrics": [],
+            "selected_dimensions": [],
+            "selected_filters": [],
+            "selected_tables": [],
+            "dropped_candidates": [],
+            "selection_summary": {},
+            "prompt_context": "",
+        },
+        "retrieval_prompt_context": "",
+        "table_infos": [],
+        "metric_infos": [],
+        "date_info": {"date": "2026-07-01", "weekday": "Wednesday", "quarter": "Q3"},
+        "db_info": {"dialect": "mysql", "version": "8.0"},
+        "sql": "select region from fact_order",
+        "generated_sql": "select region from fact_order",
+        "current_sql": "select region from fact_order",
+        "error": None,
+        "sql_repair_count": 0,
+        "sql_repair_history": [],
+    }
+
+    async def _run():
+        return await graph.ainvoke(
+            state,
+            context=runtime_context,
+        )
+
+    result = asyncio.run(_run())
+
+    assert result["final_sql_status"] == "succeeded"
+    assert result["sql_repair_count"] == 1

@@ -212,6 +212,43 @@ def _apply_policy(candidates: list[RetrievalCandidate], policy: RetrievalSelecti
     return sorted(candidates, key=lambda item: item.selection_score or 0.0, reverse=True)
 
 
+def _prune_value_conflicts(
+    candidates: list[RetrievalCandidate],
+) -> tuple[list[RetrievalCandidate], list[RetrievalCandidate]]:
+    winners: dict[tuple[str, str | None], RetrievalCandidate] = {}
+    dropped: list[RetrievalCandidate] = []
+    for candidate in candidates:
+        key = (
+            candidate.entity_name,
+            candidate.sql_hints.get("column_id") or candidate.bound_column_name,
+        )
+        current = winners.get(key)
+        if current is None:
+            winners[key] = candidate
+            continue
+        better = candidate if (candidate.selection_score or 0.0) > (current.selection_score or 0.0) else current
+        loser = current if better is candidate else candidate
+        if loser.dropped_reason is None:
+            loser.dropped_reason = "conflict_pruned"
+        winners[key] = better
+        dropped.append(loser)
+    return list(winners.values()), dropped
+
+
+def _slice_with_budget(
+    candidates: list[RetrievalCandidate],
+    max_items: int,
+    dropped_reason: str,
+) -> tuple[list[RetrievalCandidate], list[RetrievalCandidate]]:
+    selected = candidates[:max_items]
+    dropped: list[RetrievalCandidate] = []
+    for item in candidates[max_items:]:
+        if item.dropped_reason is None:
+            item.dropped_reason = dropped_reason
+        dropped.append(item)
+    return selected, dropped
+
+
 def _build_prompt_context(result: RetrievalSelectionResult) -> str:
     def _lines(title: str, values: list[str]) -> str:
         body = values or ["none"]
@@ -281,24 +318,57 @@ async def retrieval_selection(state: DataAgentState, runtime: Runtime[DataAgentC
             _column_candidates(retrieved_columns, recalled_column_hits),
             policy,
         )
-        value_candidates = _apply_policy(
+        value_candidates_scored = _apply_policy(
             _value_candidates(retrieved_values, columns_by_id, recalled_value_hits),
             policy,
         )
 
-        selected_metrics = metric_candidates[: policy.max_metrics]
-        selected_dimensions = column_candidates[: policy.max_dimensions]
-        selected_filters = [
-            candidate
-            for candidate in value_candidates
-            if candidate.dropped_reason is None
-        ][: policy.max_filters]
+        # --- pruning flow ---
+        # 1. prune value conflicts (same entity_name + same column)
+        value_after_conflict, conflict_dropped = _prune_value_conflicts(value_candidates_scored)
+        # keep only surviving (non-dropped) values
+        surviving_filters = [c for c in value_after_conflict if c.dropped_reason is None]
+
+        # 2. budget slicing
+        selected_metrics, metric_budget_dropped = _slice_with_budget(
+            metric_candidates, policy.max_metrics, "budget_pruned",
+        )
+        selected_dimensions, dim_budget_dropped = _slice_with_budget(
+            column_candidates, policy.max_dimensions, "budget_pruned",
+        )
+        selected_filters, filter_budget_dropped = _slice_with_budget(
+            surviving_filters, policy.max_filters, "budget_pruned",
+        )
+
+        # collect all dropped candidates
+        all_dropped: list[RetrievalCandidate] = []
+        all_dropped.extend(conflict_dropped)
+        all_dropped.extend(metric_budget_dropped)
+        all_dropped.extend(dim_budget_dropped)
+        all_dropped.extend(filter_budget_dropped)
+        # also include unbound values that were dropped before conflict pruning
+        for c in value_candidates_scored:
+            if c.dropped_reason == "unbound_value" and c not in conflict_dropped:
+                all_dropped.append(c)
 
         _table_score: dict[str, float] = {}
         for column in selected_dimensions:
             tid = column.sql_hints.get("table_id")
             if tid is not None:
                 _table_score[tid] = max(_table_score.get(tid, 0.0), column.selection_score or 0.0)
+        # also include tables from metric-supported columns
+        for metric in selected_metrics:
+            for col_id in metric.sql_hints.get("supported_column_ids", []):
+                col = columns_by_id.get(col_id)
+                if col is not None:
+                    tid = col.table_id
+                    if tid is not None:
+                        _table_score[tid] = max(_table_score.get(tid, 0.0), metric.selection_score or 0.0)
+        # also include tables from bound filter values
+        for f in selected_filters:
+            tid = f.sql_hints.get("table_id")
+            if tid is not None:
+                _table_score[tid] = max(_table_score.get(tid, 0.0), f.selection_score or 0.0)
         selected_table_ids = sorted(_table_score, key=lambda tid: _table_score[tid], reverse=True)
         selected_tables: list[RetrievalCandidate] = []
         table_infos: list[TableInfoState] = []
@@ -342,6 +412,12 @@ async def retrieval_selection(state: DataAgentState, runtime: Runtime[DataAgentC
                 )
             )
 
+        # budget tables
+        selected_tables, table_budget_dropped = _slice_with_budget(
+            selected_tables, policy.max_tables, "budget_pruned",
+        )
+        all_dropped.extend(table_budget_dropped)
+
         metric_infos = [
             MetricInfoState(
                 name=metric.name,
@@ -357,16 +433,16 @@ async def retrieval_selection(state: DataAgentState, runtime: Runtime[DataAgentC
             selected_dimensions=selected_dimensions,
             selected_filters=selected_filters,
             selected_tables=selected_tables,
-            dropped_candidates=[item for item in value_candidates if item.dropped_reason is not None],
+            dropped_candidates=all_dropped,
             selection_summary={
                 "metric_candidates": len(metric_candidates),
                 "column_candidates": len(column_candidates),
-                "value_candidates": len(value_candidates),
-                "score_strategy": "backend_scores_plus_type_weights",
+                "value_candidates": len(value_candidates_scored),
+                "score_strategy": "backend_scores_plus_policy_bonuses",
                 "selected_total": len(selected_metrics) + len(selected_dimensions) + len(selected_filters),
                 "selection_mode": "score_enhanced" if any(
                     candidate.raw_score is not None
-                    for candidate in metric_candidates + column_candidates + value_candidates
+                    for candidate in metric_candidates + column_candidates + value_candidates_scored
                 ) else "rule_only_fallback",
                 "missing_tables_count": missing_tables_count,
                 "missing_columns_count": missing_columns_count,
@@ -380,7 +456,7 @@ async def retrieval_selection(state: DataAgentState, runtime: Runtime[DataAgentC
         return {
             "metric_candidates": [asdict(item) for item in metric_candidates],
             "column_candidates": [asdict(item) for item in column_candidates],
-            "value_candidates": [asdict(item) for item in value_candidates],
+            "value_candidates": [asdict(item) for item in value_candidates_scored],
             "table_candidates": [asdict(item) for item in selected_tables],
             "retrieval_selection_result": {
                 "selected_metrics": [asdict(item) for item in result.selected_metrics],

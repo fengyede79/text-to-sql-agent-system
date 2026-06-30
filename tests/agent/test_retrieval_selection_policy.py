@@ -96,3 +96,157 @@ def test_metric_with_supported_columns_gets_policy_bonus():
     ranked = _apply_policy([isolated_metric, metric], policy)
 
     assert ranked[0].entity_id == "metric-gmv"
+
+
+import asyncio
+
+from app.agent.nodes.retrieval_selection import retrieval_selection
+from app.entities.column_info import ColumnInfo
+from app.entities.metric_info import MetricInfo
+from app.entities.value_info import ValueInfo
+
+
+class _MetaRepository:
+    async def get_column_info_by_id(self, column_id):
+        if column_id == "col-order-amount":
+            return ColumnInfo(
+                id="col-order-amount",
+                name="order_amount",
+                type="decimal",
+                role="metric",
+                examples=[],
+                description="订单金额",
+                alias=["成交额字段"],
+                table_id="table-order",
+            )
+        return None
+
+    async def get_table_info_by_id(self, table_id):
+        class _Table:
+            def __init__(self, name):
+                self.name = name
+                self.role = "fact"
+                self.description = "table"
+
+        return _Table("fact_order") if table_id == "table-order" else None
+
+    async def get_key_columns_by_table_id(self, table_id):
+        return []
+
+
+class _Runtime:
+    def __init__(self):
+        self.context = {"meta_mysql_repository": _MetaRepository()}
+        self.messages = []
+
+    @property
+    def stream_writer(self):
+        return self.messages.append
+
+
+def test_retrieval_selection_conflict_prunes_lower_scoring_bound_value_on_same_column():
+    state = {
+        "query": "华北地区GMV",
+        "retrieved_metric_infos": [],
+        "retrieved_column_infos": [
+            ColumnInfo(
+                id="col-region",
+                name="region_name",
+                type="string",
+                role="dimension",
+                examples=[],
+                description="区域名称",
+                alias=["地区"],
+                table_id="table-order",
+            )
+        ],
+        "retrieved_value_infos": [
+            ValueInfo(id="value-north-1", value="华北", column_id="col-region"),
+            ValueInfo(id="value-north-2", value="华北", column_id="col-region"),
+        ],
+        "recalled_metric_hits": [],
+        "recalled_column_hits": [
+            {
+                "entity_id": "col-region",
+                "entity_name": "region_name",
+                "score": 0.83,
+                "payload": {},
+                "matched_keywords": ["区域"],
+                "match_count": 1,
+                "score_history": [0.83],
+            }
+        ],
+        "recalled_value_hits": [
+            {
+                "entity_id": "value-north-1",
+                "entity_name": "华北",
+                "score": 0.64,
+                "payload": {},
+                "matched_keywords": ["华北"],
+                "match_count": 1,
+                "score_history": [0.64],
+            },
+            {
+                "entity_id": "value-north-2",
+                "entity_name": "华北",
+                "score": 0.72,
+                "payload": {},
+                "matched_keywords": ["华北地区", "区域"],
+                "match_count": 2,
+                "score_history": [0.72],
+            },
+        ],
+    }
+
+    result = asyncio.run(retrieval_selection(state, _Runtime()))
+
+    assert [item["entity_id"] for item in result["retrieval_selection_result"]["selected_filters"]] == ["value-north-2"]
+    assert any(
+        item["entity_id"] == "value-north-1" and item["dropped_reason"] == "conflict_pruned"
+        for item in result["retrieval_selection_result"]["dropped_candidates"]
+    )
+
+
+def test_retrieval_selection_keeps_only_tables_backing_surviving_dimensions():
+    state = {
+        "query": "GMV",
+        "retrieved_metric_infos": [
+            MetricInfo(
+                id="metric-gmv",
+                name="GMV",
+                description="成交额",
+                relevant_columns=["col-order-amount"],
+                alias=["销售额"],
+            )
+        ],
+        "retrieved_column_infos": [
+            ColumnInfo(
+                id="col-noise",
+                name="noise_name",
+                type="string",
+                role="dimension",
+                examples=[],
+                description="噪音维度",
+                alias=["噪音"],
+                table_id="table-noise",
+            )
+        ],
+        "retrieved_value_infos": [],
+        "recalled_metric_hits": [
+            {
+                "entity_id": "metric-gmv",
+                "entity_name": "GMV",
+                "score": 0.91,
+                "payload": {},
+                "matched_keywords": ["GMV"],
+                "match_count": 1,
+                "score_history": [0.91],
+            }
+        ],
+        "recalled_column_hits": [],
+        "recalled_value_hits": [],
+    }
+
+    result = asyncio.run(retrieval_selection(state, _Runtime()))
+
+    assert [table["name"] for table in result["table_infos"]] == ["fact_order"]

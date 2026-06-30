@@ -109,3 +109,53 @@ def test_validate_sql_returns_structured_validation_result_for_retryable_error()
     assert result["sql_validation_result"]["normalized_sql"] == "select region from fact_order"
     assert result["sql_failure_detail"] == "Unknown column 'region'"
     assert repository.validated_sql == "select region from fact_order"
+
+
+from app.agent.nodes.classify_sql_failure import classify_sql_failure
+from app.agent.nodes.run_sql import run_sql
+
+
+class _DWFailureRepository:
+    async def run(self, sql):
+        raise Exception("Unknown column 'region' in 'field list'")
+
+
+class _DWSuccessRepository:
+    async def run(self, sql):
+        return [{"gmv": 100}]
+
+
+def test_run_sql_captures_structured_failure_without_raising_retryable_sql_error():
+    state = {"sql": "select region from fact_order", "current_sql": "select region from fact_order"}
+    runtime = _Runtime({"dw_mysql_repository": _DWFailureRepository()})
+
+    result = asyncio.run(run_sql(state, runtime))
+
+    assert result["sql_execution_result"]["status"] == "failed"
+    assert "Unknown column" in result["sql_execution_result"]["error_message"]
+    assert result["sql_failure_detail"] == result["sql_execution_result"]["error_message"]
+
+
+def test_classify_sql_failure_marks_unknown_column_as_retryable_identifier_error():
+    state = {
+        "sql_validation_result": {
+            "is_valid": False,
+            "validation_errors": ["Unknown column 'region' in 'field list'"],
+            "validation_warnings": [],
+            "normalized_sql": "select region from fact_order",
+            "validator_summary": "validation_failed",
+        },
+        "sql_execution_result": {
+            "status": "failed",
+            "rows": [],
+            "error_message": "Unknown column 'region' in 'field list'",
+            "error_code": None,
+            "error_location": None,
+        },
+        "sql_failure_detail": "Unknown column 'region' in 'field list'",
+    }
+
+    result = asyncio.run(classify_sql_failure(state, _Runtime()))
+
+    assert result["sql_failure_class"] == "identifier_error"
+    assert result["sql_classifier_result"]["retryable"] is True

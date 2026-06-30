@@ -7,7 +7,7 @@ State 是 LangGraph 各节点之间传递和更新的共享数据
 SQL 生成闭环会继续写入候选 SQL 以及校验错误信息，用于控制校正或执行分支
 """
 
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from app.entities.column_info import ColumnInfo
 from app.entities.metric_info import MetricInfo
@@ -60,6 +60,46 @@ class DBInfoState(TypedDict):
     version: str
 
 
+class RecallHitState(TypedDict):
+    """召回命中的原始后端得分载体"""
+
+    entity_id: str
+    entity_name: str
+    score: float
+    payload: dict[str, Any]
+
+
+class RetrievalCandidateState(TypedDict, total=False):
+    """检索候选项的结构化表示"""
+
+    candidate_type: str
+    source_node: str
+    entity_id: str | None
+    entity_name: str
+    table_name: str | None
+    raw_score: float | None
+    normalized_score: float | None
+    selection_score: float | None
+    match_signals: list[str]
+    evidence: list[str]
+    sql_hints: dict[str, Any]
+    bound_column_name: str | None
+    bound_metric_name: str | None
+    dropped_reason: str | None
+
+
+class RetrievalSelectionResultState(TypedDict):
+    """检索选择结果的结构化表示"""
+
+    selected_metrics: list[RetrievalCandidateState]
+    selected_dimensions: list[RetrievalCandidateState]
+    selected_filters: list[RetrievalCandidateState]
+    selected_tables: list[RetrievalCandidateState]
+    dropped_candidates: list[RetrievalCandidateState]
+    selection_summary: dict[str, Any]
+    prompt_context: str
+
+
 class DataAgentState(TypedDict):
     """一次问数链路中的核心状态"""
 
@@ -68,6 +108,18 @@ class DataAgentState(TypedDict):
     retrieved_column_infos: list[ColumnInfo]  # 检索到的字段信息
     retrieved_metric_infos: list[MetricInfo]  # 检索到的指标信息
     retrieved_value_infos: list[ValueInfo]  # 检索到的取值信息
+
+    recalled_metric_hits: list[RecallHitState]  # 带后端得分的指标召回命中
+    recalled_column_hits: list[RecallHitState]  # 带后端得分的字段召回命中
+    recalled_value_hits: list[RecallHitState]  # 带后端得分的取值召回命中
+
+    metric_candidates: list[RetrievalCandidateState]  # 指标候选项
+    column_candidates: list[RetrievalCandidateState]  # 字段候选项
+    value_candidates: list[RetrievalCandidateState]  # 取值候选项
+    table_candidates: list[RetrievalCandidateState]  # 表候选项
+
+    retrieval_selection_result: RetrievalSelectionResultState  # 检索选择结果
+    retrieval_prompt_context: str  # 检索选择生成的提示词上下文
 
     table_infos: list[TableInfoState]  # 合并和补齐后的表结构上下文
     metric_infos: list[MetricInfoState]  # 合并后的指标上下文

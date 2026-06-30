@@ -372,6 +372,7 @@ async def retrieval_selection(state: DataAgentState, runtime: Runtime[DataAgentC
         selected_table_ids = sorted(_table_score, key=lambda tid: _table_score[tid], reverse=True)
         selected_tables: list[RetrievalCandidate] = []
         table_infos: list[TableInfoState] = []
+        table_info_by_id: dict[str, TableInfoState] = {}
         missing_tables_count = 0
         for table_id in selected_table_ids:
             table: TableInfo | None = await meta_mysql_repository.get_table_info_by_id(table_id)
@@ -391,14 +392,14 @@ async def retrieval_selection(state: DataAgentState, runtime: Runtime[DataAgentC
                 for column in retrieved_columns
                 if column.table_id == table_id
             ]
-            table_infos.append(
-                TableInfoState(
-                    name=table.name,
-                    role=table.role,
-                    description=table.description,
-                    columns=columns,
-                )
+            table_info = TableInfoState(
+                name=table.name,
+                role=table.role,
+                description=table.description,
+                columns=columns,
             )
+            table_infos.append(table_info)
+            table_info_by_id[table_id] = table_info
             selected_tables.append(
                 RetrievalCandidate(
                     candidate_type="table",
@@ -416,6 +417,11 @@ async def retrieval_selection(state: DataAgentState, runtime: Runtime[DataAgentC
         selected_tables, table_budget_dropped = _slice_with_budget(
             selected_tables, policy.max_tables, "budget_pruned",
         )
+        table_infos = [
+            table_info_by_id[item.entity_id]
+            for item in selected_tables
+            if item.entity_id in table_info_by_id
+        ]
         all_dropped.extend(table_budget_dropped)
 
         metric_infos = [

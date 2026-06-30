@@ -284,3 +284,65 @@ def test_retrieval_selection_emits_before_after_counts_and_prompt_size():
     assert summary["pruned_for_budget_count"] == 0
     assert summary["unbound_value_count"] == 0
     assert summary["prompt_context_line_count"] >= 5
+
+
+def test_retrieval_selection_keeps_table_infos_in_sync_with_table_budget():
+    class _ManyTablesMetaRepository(_MetaRepository):
+        async def get_table_info_by_id(self, table_id):
+            class _Table:
+                def __init__(self, name):
+                    self.name = name
+                    self.role = "dimension"
+                    self.description = "table"
+
+            return _Table(table_id)
+
+    class _ManyTablesRuntime:
+        def __init__(self):
+            self.context = {"meta_mysql_repository": _ManyTablesMetaRepository()}
+            self.messages = []
+
+        @property
+        def stream_writer(self):
+            return self.messages.append
+
+    state = {
+        "query": "all regions GMV",
+        "retrieved_metric_infos": [],
+        "retrieved_column_infos": [
+            ColumnInfo(
+                id=f"col-{index}",
+                name=f"region_{index}",
+                type="string",
+                role="dimension",
+                examples=[],
+                description=f"region {index}",
+                alias=[],
+                table_id=f"table-{index}",
+            )
+            for index in range(6)
+        ],
+        "retrieved_value_infos": [],
+        "recalled_metric_hits": [],
+        "recalled_column_hits": [
+            {
+                "entity_id": f"col-{index}",
+                "entity_name": f"region_{index}",
+                "score": 0.95 - index * 0.01,
+                "payload": {},
+                "matched_keywords": [f"region_{index}"],
+                "match_count": 1,
+                "score_history": [0.95 - index * 0.01],
+            }
+            for index in range(6)
+        ],
+        "recalled_value_hits": [],
+    }
+
+    result = asyncio.run(retrieval_selection(state, _ManyTablesRuntime()))
+
+    assert len(result["retrieval_selection_result"]["selected_tables"]) == 5
+    assert len(result["table_infos"]) == 5
+    assert [table["name"] for table in result["table_infos"]] == [
+        table["entity_name"] for table in result["retrieval_selection_result"]["selected_tables"]
+    ]

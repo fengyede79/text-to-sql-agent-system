@@ -6,7 +6,7 @@
 实现路径和字段召回类似：关键词扩展 -> Embedding -> Qdrant 相似度检索 -> MetricInfo 去重
 """
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 from langchain_core.output_parsers import JsonOutputParser
 from langchain_core.prompts import PromptTemplate
@@ -14,6 +14,7 @@ from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
 from app.agent.llm import llm
+from app.agent.recall_result_types import merge_recall_hit
 from app.agent.state import DataAgentState
 from app.core.log import logger
 from app.entities.metric_info import MetricInfo
@@ -65,13 +66,28 @@ async def recall_metric(state: DataAgentState, runtime: Runtime[DataAgentContext
             embedding = await embedding_client.embed_query(keyword)
             current_hits = await metric_qdrant_repository.search_with_scores(embedding)
             for hit in current_hits:
-                if hit.entity_id not in metric_hits_map or hit.score > metric_hits_map[hit.entity_id].score:
-                    metric_hits_map[hit.entity_id] = hit
-                    metric_info_map[hit.entity_id] = MetricInfo(**hit.payload)
+                annotated_hit = replace(
+                    hit,
+                    matched_keywords=[keyword],
+                    match_count=1,
+                    score_history=[hit.score],
+                )
+                if hit.entity_id not in metric_hits_map:
+                    metric_hits_map[hit.entity_id] = annotated_hit
+                else:
+                    metric_hits_map[hit.entity_id] = merge_recall_hit(
+                        metric_hits_map[hit.entity_id],
+                        annotated_hit,
+                    )
+                metric_info_map[hit.entity_id] = MetricInfo(**metric_hits_map[hit.entity_id].payload)
 
         # 写回 state 的是业务实体列表和带得分的 hit 列表
         retrieved_metric_infos: list[MetricInfo] = list(metric_info_map.values())
-        recalled_metric_hits = [asdict(hit) for hit in metric_hits_map.values()]
+        try:
+            recalled_metric_hits = [asdict(hit) for hit in metric_hits_map.values()]
+        except Exception as exc:
+            logger.warning(f"degrade recalled_metric_hits because aggregation failed: {exc}")
+            recalled_metric_hits = []
         logger.info(f"检索到指标信息：{list(metric_info_map.keys())}")
         writer({"type": "progress", "step": step, "status": "success"})
         return {

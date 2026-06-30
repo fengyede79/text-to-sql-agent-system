@@ -6,7 +6,7 @@
 本章的主线是：关键词扩展 -> Embedding -> Qdrant 相似度检索 -> ColumnInfo 去重
 """
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 from langchain_core.output_parsers import JsonOutputParser
 from langchain_core.prompts import PromptTemplate
@@ -14,6 +14,7 @@ from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
 from app.agent.llm import llm
+from app.agent.recall_result_types import merge_recall_hit
 from app.agent.state import DataAgentState
 from app.core.log import logger
 from app.entities.column_info import ColumnInfo
@@ -65,13 +66,28 @@ async def recall_column(state: DataAgentState, runtime: Runtime[DataAgentContext
             embedding = await embedding_client.embed_query(keyword)
             current_hits = await column_qdrant_repository.search_with_scores(embedding)
             for hit in current_hits:
-                if hit.entity_id not in column_hits_map or hit.score > column_hits_map[hit.entity_id].score:
-                    column_hits_map[hit.entity_id] = hit
-                    column_info_map[hit.entity_id] = ColumnInfo(**hit.payload)
+                annotated_hit = replace(
+                    hit,
+                    matched_keywords=[keyword],
+                    match_count=1,
+                    score_history=[hit.score],
+                )
+                if hit.entity_id not in column_hits_map:
+                    column_hits_map[hit.entity_id] = annotated_hit
+                else:
+                    column_hits_map[hit.entity_id] = merge_recall_hit(
+                        column_hits_map[hit.entity_id],
+                        annotated_hit,
+                    )
+                column_info_map[hit.entity_id] = ColumnInfo(**column_hits_map[hit.entity_id].payload)
 
         # 写回 state 的是去重后的 ColumnInfo 列表和带得分的 hit 列表
         retrieved_column_infos: list[ColumnInfo] = list(column_info_map.values())
-        recalled_column_hits = [asdict(hit) for hit in column_hits_map.values()]
+        try:
+            recalled_column_hits = [asdict(hit) for hit in column_hits_map.values()]
+        except Exception as exc:
+            logger.warning(f"degrade recalled_column_hits because aggregation failed: {exc}")
+            recalled_column_hits = []
 
         writer({"type": "progress", "step": step, "status": "success"})
         return {

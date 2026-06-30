@@ -123,3 +123,94 @@ def test_merge_recall_hit_keeps_best_score_and_unique_keywords():
     assert merged.matched_keywords == ["区域", "华北地区"]
     assert merged.match_count == 2
     assert merged.score_history == [0.88, 0.93]
+
+
+import asyncio
+from unittest.mock import AsyncMock, patch
+
+from app.agent.nodes.recall_column import recall_column
+from app.agent.recall_result_types import ColumnRecallHit
+
+
+class _Runtime:
+    def __init__(self, context):
+        self.context = context
+        self.messages = []
+
+    @property
+    def stream_writer(self):
+        return self.messages.append
+
+
+def test_recall_column_aggregates_hits_by_entity_and_keyword():
+    state = {"query": "华北地区GMV", "keywords": ["区域"]}
+    runtime = _Runtime(
+        {
+            "column_qdrant_repository": SimpleNamespace(),
+            "embedding_client": SimpleNamespace(client=None),
+        }
+    )
+
+    async def _run():
+        with patch("app.agent.nodes.recall_column.load_prompt", return_value="{query}"), patch(
+            "app.agent.nodes.recall_column.PromptTemplate"
+        ) as prompt_mock, patch(
+            "app.agent.nodes.recall_column.JsonOutputParser"
+        ) as parser_mock, patch(
+            "app.agent.nodes.recall_column.llm"
+        ) as llm_mock:
+            parser_mock.return_value = object()
+            chain_mock = AsyncMock()
+            chain_mock.ainvoke = AsyncMock(return_value=["华北地区"])
+            prompt_mock.return_value.__or__.return_value.__or__.return_value = chain_mock
+            llm_mock.__or__ = None
+
+            runtime.context["embedding_client"].client = object()
+            runtime.context["embedding_client"].embed_query = AsyncMock(side_effect=[[0.1], [0.2]])
+            runtime.context["column_qdrant_repository"].search_with_scores = AsyncMock(
+                side_effect=[
+                    [
+                        ColumnRecallHit(
+                            entity_id="col-region",
+                            entity_name="region_name",
+                            score=0.88,
+                            payload={
+                                "id": "col-region",
+                                "name": "region_name",
+                                "type": "string",
+                                "role": "dimension",
+                                "examples": [],
+                                "description": "区域名称",
+                                "alias": ["地区"],
+                                "table_id": "table-region",
+                            },
+                        )
+                    ],
+                    [
+                        ColumnRecallHit(
+                            entity_id="col-region",
+                            entity_name="region_name",
+                            score=0.93,
+                            payload={
+                                "id": "col-region",
+                                "name": "region_name",
+                                "type": "string",
+                                "role": "dimension",
+                                "examples": [],
+                                "description": "区域名称",
+                                "alias": ["地区"],
+                                "table_id": "table-region",
+                            },
+                        )
+                    ],
+                ]
+            )
+
+            return await recall_column(state, runtime)
+
+    result = asyncio.run(_run())
+
+    assert result["recalled_column_hits"][0]["score"] == 0.93
+    assert set(result["recalled_column_hits"][0]["matched_keywords"]) == {"区域", "华北地区"}
+    assert result["recalled_column_hits"][0]["match_count"] == 2
+    assert sorted(result["recalled_column_hits"][0]["score_history"]) == [0.88, 0.93]

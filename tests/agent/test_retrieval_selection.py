@@ -269,6 +269,9 @@ def test_retrieval_selection_builds_candidates_and_prompt_context():
                     "relevant_columns": ["col-region"],
                     "alias": ["销售额"],
                 },
+                "matched_keywords": [],
+                "match_count": 0,
+                "score_history": [],
             }
         ],
         "recalled_column_hits": [
@@ -286,6 +289,9 @@ def test_retrieval_selection_builds_candidates_and_prompt_context():
                     "alias": ["地区"],
                     "table_id": "table-region",
                 },
+                "matched_keywords": [],
+                "match_count": 0,
+                "score_history": [],
             }
         ],
         "recalled_value_hits": [
@@ -298,6 +304,9 @@ def test_retrieval_selection_builds_candidates_and_prompt_context():
                     "value": "华北",
                     "column_id": "col-region",
                 },
+                "matched_keywords": [],
+                "match_count": 0,
+                "score_history": [],
             }
         ],
     }
@@ -389,6 +398,9 @@ def test_retrieval_selection_backfills_metric_dependent_columns_and_table_key_co
                     "relevant_columns": ["col-order-amount", "col-region-id"],
                     "alias": ["销售额"],
                 },
+                "matched_keywords": [],
+                "match_count": 0,
+                "score_history": [],
             }
         ],
         "recalled_column_hits": [],
@@ -437,6 +449,9 @@ def test_retrieval_selection_merges_value_hits_back_into_column_examples():
                     "value": "华北",
                     "column_id": "col-region",
                 },
+                "matched_keywords": [],
+                "match_count": 0,
+                "score_history": [],
             }
         ],
     }

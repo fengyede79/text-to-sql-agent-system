@@ -6,7 +6,7 @@
 实现路径和字段/指标召回不同：关键词扩展 -> Elasticsearch 全文检索 -> ValueInfo 去重
 """
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 from langchain_core.output_parsers import JsonOutputParser
 from langchain_core.prompts import PromptTemplate
@@ -14,6 +14,7 @@ from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
 from app.agent.llm import llm
+from app.agent.recall_result_types import merge_recall_hit
 from app.agent.state import DataAgentState
 from app.core.log import logger
 from app.entities.value_info import ValueInfo
@@ -58,13 +59,28 @@ async def recall_value(state: DataAgentState, runtime: Runtime[DataAgentContext]
         for keyword in keywords:
             current_hits = await value_es_repository.search_with_scores(keyword)
             for hit in current_hits:
-                if hit.entity_id not in value_hits_map or hit.score > value_hits_map[hit.entity_id].score:
-                    value_hits_map[hit.entity_id] = hit
-                    value_infos_map[hit.entity_id] = ValueInfo(**hit.payload)
+                annotated_hit = replace(
+                    hit,
+                    matched_keywords=[keyword],
+                    match_count=1,
+                    score_history=[hit.score],
+                )
+                if hit.entity_id not in value_hits_map:
+                    value_hits_map[hit.entity_id] = annotated_hit
+                else:
+                    value_hits_map[hit.entity_id] = merge_recall_hit(
+                        value_hits_map[hit.entity_id],
+                        annotated_hit,
+                    )
+                value_infos_map[hit.entity_id] = ValueInfo(**value_hits_map[hit.entity_id].payload)
 
         # 写回 state 的是去重后的字段值实体和带得分的 hit 列表
         retrieved_value_infos: list[ValueInfo] = list(value_infos_map.values())
-        recalled_value_hits = [asdict(hit) for hit in value_hits_map.values()]
+        try:
+            recalled_value_hits = [asdict(hit) for hit in value_hits_map.values()]
+        except Exception as exc:
+            logger.warning(f"degrade recalled_value_hits because aggregation failed: {exc}")
+            recalled_value_hits = []
         logger.info(f"检索到字段取值：{list(value_infos_map.keys())}")
         writer({"type": "progress", "step": step, "status": "success"})
         return {

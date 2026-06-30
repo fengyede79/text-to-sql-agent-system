@@ -308,3 +308,39 @@ def test_graph_repairs_retryable_identifier_failure_and_finishes_successfully():
 
     assert result["final_sql_status"] == "succeeded"
     assert result["sql_repair_count"] == 1
+
+
+from app.agent.nodes.finalize_sql_result import finalize_sql_result
+
+
+def test_finalize_sql_result_marks_failed_chain_with_stop_reason():
+    state = {
+        "sql": "select region from fact_order",
+        "current_sql": "select region from fact_order",
+        "sql_execution_result": {
+            "status": "failed",
+            "rows": [],
+            "error_message": "Unknown column 'region'",
+            "error_code": None,
+            "error_location": None,
+        },
+        "sql_repair_count": 2,
+        "sql_repair_history": [
+            {
+                "attempt": 1,
+                "input_sql": "select region from fact_order",
+                "failure_class": "identifier_error",
+                "repair_strategy": "replace_unknown_identifier",
+                "output_sql": "select region from fact_order",
+                "execution_status": "repaired",
+            }
+        ],
+        "sql_stopped_reason": "repair_budget_exhausted",
+    }
+
+    result = asyncio.run(finalize_sql_result(state, _Runtime()))
+
+    assert result["final_sql_status"] == "failed"
+    assert result["final_sql"] == "select region from fact_order"
+    assert result["sql_correction_summary"]["repair_attempt_count"] == 2
+    assert result["sql_correction_summary"]["stopped_reason"] == "repair_budget_exhausted"

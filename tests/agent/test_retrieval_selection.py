@@ -487,3 +487,48 @@ def test_retrieval_selection_skips_missing_meta_backfill_records():
 
     assert result["table_infos"] == []
     assert result["column_candidates"] == []
+
+
+from unittest.mock import patch
+
+from app.agent.nodes.generate_sql import generate_sql
+
+
+def test_generate_sql_receives_retrieval_prompt_context():
+    state = {
+        "query": "华北地区GMV",
+        "table_infos": [],
+        "metric_infos": [],
+        "date_info": {"date": "2026-06-30", "weekday": "Tuesday", "quarter": "Q2"},
+        "db_info": {"dialect": "mysql", "version": "8.0"},
+        "retrieval_prompt_context": "Resolved Metrics:\n- GMV",
+    }
+
+    class _Runtime:
+        def __init__(self):
+            self.messages = []
+
+        @property
+        def stream_writer(self):
+            return self.messages.append
+
+    async def _run():
+        captured = {}
+
+        class _Chain:
+            async def ainvoke(self, payload):
+                captured.update(payload)
+                return "select 1"
+
+        with patch("app.agent.nodes.generate_sql.load_prompt", return_value="{retrieval_prompt_context}\n{query}"), patch(
+            "app.agent.nodes.generate_sql.StrOutputParser"
+        ) as parser_mock, patch(
+            "app.agent.nodes.generate_sql.PromptTemplate"
+        ) as prompt_mock:
+            parser_mock.return_value = object()
+            prompt_mock.return_value.__or__.return_value.__or__.return_value = _Chain()
+            await generate_sql(state, _Runtime())
+
+        assert captured["retrieval_prompt_context"] == "Resolved Metrics:\n- GMV"
+
+    asyncio.run(_run())

@@ -8,6 +8,9 @@
 可参考的指标信息如下：
 {metric_infos}
 
+召回选择结果如下：
+{retrieval_prompt_context}
+
 当前的时间信息如下：
 {date_info}
 

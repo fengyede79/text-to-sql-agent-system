@@ -35,6 +35,11 @@ class RetrievalSelectionPolicy:
             "table": 0.60,
         }
     )
+    match_count_bonus: float = 0.08
+    bound_value_bonus: float = 0.12
+    unbound_value_penalty: float = 0.25
+    metric_support_bonus: float = 0.10
+    metadata_missing_penalty: float = 0.10
     max_metrics: int = 5
     max_dimensions: int = 8
     max_filters: int = 8

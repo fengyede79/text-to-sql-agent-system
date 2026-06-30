@@ -212,3 +212,37 @@ def test_sse_completed_event_uses_envelope_and_empty_payload():
 
     assert payload["type"] == "completed"
     assert payload["payload"] == {}
+
+
+# ---------------------------------------------------------------------------
+# DataAgentState retrieval-selection contract
+# ---------------------------------------------------------------------------
+
+from app.agent.state import DataAgentState
+
+
+def test_data_agent_state_includes_retrieval_selection_fields():
+    expected_keys = {
+        "query",
+        "keywords",
+        "retrieved_column_infos",
+        "retrieved_metric_infos",
+        "retrieved_value_infos",
+        "recalled_metric_hits",
+        "recalled_column_hits",
+        "recalled_value_hits",
+        "metric_candidates",
+        "column_candidates",
+        "value_candidates",
+        "table_candidates",
+        "retrieval_selection_result",
+        "retrieval_prompt_context",
+        "table_infos",
+        "metric_infos",
+        "date_info",
+        "db_info",
+        "sql",
+        "error",
+    }
+
+    assert expected_keys.issubset(set(DataAgentState.__annotations__.keys()))

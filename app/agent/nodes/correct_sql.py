@@ -6,35 +6,60 @@ SQL 修正节点
 """
 
 import yaml
+from dataclasses import asdict
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import PromptTemplate
 from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
 from app.agent.llm import llm
+from app.agent.sql_correction_types import SQLRepairAttempt, should_stop_repair
 from app.agent.state import DataAgentState
 from app.core.log import logger
 from app.prompt.prompt_loader import load_prompt
 
 
 async def correct_sql(state: DataAgentState, runtime: Runtime[DataAgentContext]):
-    """根据校验错误修正 SQL"""
+    """根据分类结果和修复历史，有界修正 SQL"""
 
     writer = runtime.stream_writer
     step = "校正SQL"
     writer({"type": "progress", "step": step, "status": "running"})
 
     try:
+        # 从状态读取修复决策所需的上下文
+        classifier_result = state.get("sql_classifier_result", {})
+        repair_count = state.get("sql_repair_count", 0)
+        repair_history = state.get("sql_repair_history", [])
+        current_sql = state.get("current_sql") or state["sql"]
+        failure_class = state.get("sql_failure_class")
+        retryable = classifier_result.get("retryable", False)
+
+        # 评估是否应该停止修复
+        stopped_reason = should_stop_repair(
+            failure_class=failure_class,
+            retryable=retryable,
+            repair_count=repair_count,
+            repair_history=repair_history,
+            current_sql=current_sql,
+        )
+        if stopped_reason is not None:
+            writer({"type": "progress", "step": step, "status": "success"})
+            logger.info(f"sql repair stopped: {stopped_reason}")
+            return {
+                "sql_stopped_reason": stopped_reason,
+                "final_sql": current_sql,
+                "final_sql_status": "failed",
+                "sql_repair_count": repair_count,
+            }
+
         # 校正 SQL 仍然需要完整上下文，避免模型只根据报错修语法却改丢业务语义
         table_infos = state["table_infos"]
         metric_infos = state["metric_infos"]
         date_info = state["date_info"]
         db_info = state["db_info"]
         query = state["query"]
-
-        # sql 是待修正的候选 SQL，error 是数据库 explain 返回的具体错误信息
-        sql = state["sql"]
-        error = state["error"]
+        error = state.get("error") or state.get("sql_failure_detail")
 
         prompt = PromptTemplate(
             template=load_prompt("correct_sql"),
@@ -48,13 +73,11 @@ async def correct_sql(state: DataAgentState, runtime: Runtime[DataAgentContext])
                 "error",
             ],
         )
-        # 修正后的输出仍然是一条纯 SQL 文本，用来覆盖 state["sql"]
         output_parser = StrOutputParser()
         chain = prompt | llm | output_parser
 
         result = await chain.ainvoke(
             {
-                # 与生成节点保持一致，用 YAML 向模型提供稳定 可读的结构化上下文
                 "table_infos": yaml.dump(
                     table_infos, allow_unicode=True, sort_keys=False
                 ),
@@ -64,14 +87,30 @@ async def correct_sql(state: DataAgentState, runtime: Runtime[DataAgentContext])
                 "date_info": yaml.dump(date_info, allow_unicode=True, sort_keys=False),
                 "db_info": yaml.dump(db_info, allow_unicode=True, sort_keys=False),
                 "query": query,
-                "sql": sql,
+                "sql": current_sql,
                 "error": error,
             }
         )
 
         logger.info(f"校正后的SQL：{result}")
         writer({"type": "progress", "step": step, "status": "success"})
-        return {"sql": result}
+
+        # 记录修复历史
+        attempt = SQLRepairAttempt(
+            attempt=repair_count + 1,
+            input_sql=current_sql,
+            failure_class=failure_class,
+            repair_strategy=classifier_result.get("classifier_summary", "repair_sql"),
+            output_sql=result,
+            execution_status="repaired",
+        )
+        return {
+            "sql": result,
+            "current_sql": result,
+            "sql_repair_count": repair_count + 1,
+            "sql_repair_history": repair_history + [asdict(attempt)],
+            "sql_stopped_reason": None,
+        }
     except Exception as e:
         logger.error(f"{step} failed: {e}")
         writer({"type": "progress", "step": step, "status": "error"})

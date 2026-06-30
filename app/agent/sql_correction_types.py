@@ -41,3 +41,23 @@ class SQLRepairAttempt:
     repair_strategy: str
     output_sql: str
     execution_status: str
+
+
+def should_stop_repair(
+    failure_class: str | None,
+    retryable: bool,
+    repair_count: int,
+    repair_history: list[dict],
+    current_sql: str,
+) -> str | None:
+    if not retryable:
+        return "non_retryable_error"
+    if repair_count >= 2:
+        return "repair_budget_exhausted"
+    if repair_history:
+        last = repair_history[-1]
+        if last.get("failure_class") == failure_class and last.get("output_sql") == current_sql:
+            return "repeated_non_progress"
+    if failure_class == "unknown_error":
+        return "unknown_error"
+    return None

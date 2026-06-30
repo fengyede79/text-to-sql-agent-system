@@ -159,3 +159,74 @@ def test_classify_sql_failure_marks_unknown_column_as_retryable_identifier_error
 
     assert result["sql_failure_class"] == "identifier_error"
     assert result["sql_classifier_result"]["retryable"] is True
+
+
+from app.agent.nodes.correct_sql import correct_sql
+
+
+def test_correct_sql_skips_non_retryable_failure():
+    state = {
+        "query": "GMV",
+        "table_infos": [],
+        "metric_infos": [],
+        "date_info": {"date": "2026-07-01", "weekday": "Wednesday", "quarter": "Q3"},
+        "db_info": {"dialect": "mysql", "version": "8.0"},
+        "sql": "select 1",
+        "current_sql": "select 1",
+        "error": "Access denied",
+        "sql_failure_detail": "Access denied",
+        "sql_failure_class": "non_retryable_error",
+        "sql_classifier_result": {
+            "retryable": False,
+            "classifier_summary": "infra_or_access_failure",
+        },
+        "sql_repair_count": 0,
+        "sql_repair_history": [],
+    }
+
+    result = asyncio.run(correct_sql(state, _Runtime()))
+
+    assert result["sql_stopped_reason"] == "non_retryable_error"
+    assert result["sql_repair_count"] == 0
+
+
+def test_correct_sql_records_repair_attempt_and_updates_current_sql():
+    state = {
+        "query": "GMV by region",
+        "table_infos": [],
+        "metric_infos": [],
+        "date_info": {"date": "2026-07-01", "weekday": "Wednesday", "quarter": "Q3"},
+        "db_info": {"dialect": "mysql", "version": "8.0"},
+        "sql": "select region from fact_order",
+        "current_sql": "select region from fact_order",
+        "error": "Unknown column 'region'",
+        "sql_failure_detail": "Unknown column 'region'",
+        "sql_failure_class": "identifier_error",
+        "sql_classifier_result": {
+            "retryable": True,
+            "classifier_summary": "identifier_lookup_failed",
+        },
+        "sql_repair_count": 0,
+        "sql_repair_history": [],
+    }
+
+    async def _run():
+        with patch("app.agent.nodes.correct_sql.load_prompt", return_value="{sql}\n{error}"), patch(
+            "app.agent.nodes.correct_sql.StrOutputParser"
+        ) as parser_mock, patch(
+            "app.agent.nodes.correct_sql.PromptTemplate"
+        ) as prompt_mock:
+            parser_mock.return_value = object()
+
+            class _Chain:
+                async def ainvoke(self, payload):
+                    return "select region_name from fact_order"
+
+            prompt_mock.return_value.__or__.return_value.__or__.return_value = _Chain()
+            return await correct_sql(state, _Runtime())
+
+    result = asyncio.run(_run())
+
+    assert result["current_sql"] == "select region_name from fact_order"
+    assert result["sql_repair_count"] == 1
+    assert result["sql_repair_history"][0]["failure_class"] == "identifier_error"

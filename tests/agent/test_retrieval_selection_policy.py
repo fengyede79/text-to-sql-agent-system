@@ -250,3 +250,37 @@ def test_retrieval_selection_keeps_only_tables_backing_surviving_dimensions():
     result = asyncio.run(retrieval_selection(state, _Runtime()))
 
     assert [table["name"] for table in result["table_infos"]] == ["fact_order"]
+
+
+def test_retrieval_selection_emits_before_after_counts_and_prompt_size():
+    state = {
+        "query": "华北地区GMV",
+        "retrieved_metric_infos": [],
+        "retrieved_column_infos": [],
+        "retrieved_value_infos": [],
+        "recalled_metric_hits": [],
+        "recalled_column_hits": [],
+        "recalled_value_hits": [],
+    }
+
+    result = asyncio.run(retrieval_selection(state, _Runtime()))
+    summary = result["retrieval_selection_result"]["selection_summary"]
+
+    assert summary["selection_mode"] == "rule_only_fallback"
+    assert summary["score_strategy"] == "backend_scores_plus_policy_bonuses"
+    assert summary["candidate_counts_before_pruning"] == {
+        "metrics": 0,
+        "dimensions": 0,
+        "filters": 0,
+        "tables": 0,
+    }
+    assert summary["candidate_counts_after_pruning"] == {
+        "metrics": 0,
+        "dimensions": 0,
+        "filters": 0,
+        "tables": 0,
+    }
+    assert summary["pruned_for_conflict_count"] == 0
+    assert summary["pruned_for_budget_count"] == 0
+    assert summary["unbound_value_count"] == 0
+    assert summary["prompt_context_line_count"] >= 5

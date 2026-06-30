@@ -435,21 +435,42 @@ async def retrieval_selection(state: DataAgentState, runtime: Runtime[DataAgentC
             selected_tables=selected_tables,
             dropped_candidates=all_dropped,
             selection_summary={
-                "metric_candidates": len(metric_candidates),
-                "column_candidates": len(column_candidates),
-                "value_candidates": len(value_candidates_scored),
                 "score_strategy": "backend_scores_plus_policy_bonuses",
-                "selected_total": len(selected_metrics) + len(selected_dimensions) + len(selected_filters),
                 "selection_mode": "score_enhanced" if any(
                     candidate.raw_score is not None
                     for candidate in metric_candidates + column_candidates + value_candidates_scored
                 ) else "rule_only_fallback",
+                "candidate_counts_before_pruning": {
+                    "metrics": len(metric_candidates),
+                    "dimensions": len(column_candidates),
+                    "filters": len(value_candidates_scored),
+                    "tables": len(selected_table_ids),
+                },
+                "candidate_counts_after_pruning": {
+                    "metrics": len(selected_metrics),
+                    "dimensions": len(selected_dimensions),
+                    "filters": len(selected_filters),
+                    "tables": len(selected_tables),
+                },
+                "pruned_for_conflict_count": len(conflict_dropped),
+                "pruned_for_budget_count": (
+                    len(metric_budget_dropped)
+                    + len(dim_budget_dropped)
+                    + len(filter_budget_dropped)
+                    + len(table_budget_dropped)
+                ),
+                "unbound_value_count": sum(
+                    1 for c in value_candidates_scored if c.bound_column_name is None
+                ),
                 "missing_tables_count": missing_tables_count,
                 "missing_columns_count": missing_columns_count,
+                "selected_total": len(selected_metrics) + len(selected_dimensions) + len(selected_filters),
+                "prompt_context_line_count": 0,  # filled after prompt_context is built
             },
             prompt_context="",
         )
         result.prompt_context = _build_prompt_context(result)
+        result.selection_summary["prompt_context_line_count"] = len(result.prompt_context.splitlines())
 
         writer({"type": "progress", "step": step, "status": "success"})
         logger.info("retrieval selection completed")

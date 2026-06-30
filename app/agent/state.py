@@ -103,6 +103,39 @@ class RetrievalSelectionResultState(TypedDict):
     prompt_context: str
 
 
+class SQLValidationResultState(TypedDict):
+    is_valid: bool
+    validation_errors: list[str]
+    validation_warnings: list[str]
+    normalized_sql: str
+    validator_summary: str
+
+
+class SQLExecutionResultState(TypedDict):
+    status: str
+    rows: list[dict[str, Any]]
+    error_message: str | None
+    error_code: str | None
+    error_location: str | None
+
+
+class SQLRepairAttemptState(TypedDict):
+    attempt: int
+    input_sql: str
+    failure_class: str | None
+    repair_strategy: str
+    output_sql: str
+    execution_status: str
+
+
+class SQLClassifierResultState(TypedDict):
+    failure_class: str
+    failure_message: str | None
+    failure_location: str | None
+    retryable: bool
+    classifier_summary: str
+
+
 class DataAgentState(TypedDict):
     """一次问数链路中的核心状态"""
 
@@ -130,5 +163,18 @@ class DataAgentState(TypedDict):
     db_info: DBInfoState  # 数据库方言和版本信息
 
     sql: str  # 生成或校正后的SQL
+    generated_sql: str  # 首次生成的候选 SQL
+    current_sql: str  # 当前正在校验/修复的 SQL
+    sql_validation_result: SQLValidationResultState  # 结构化校验结果
+    sql_execution_result: SQLExecutionResultState  # 结构化执行结果
+    sql_classifier_result: SQLClassifierResultState  # 失败分类器结果
+    sql_failure_class: str | None  # 当前失败类别
+    sql_failure_detail: str | None  # 失败详情文本
+    sql_repair_count: int  # 已修复次数
+    sql_repair_history: list[SQLRepairAttemptState]  # 修复历史
+    final_sql: str  # 最终 SQL
+    final_sql_status: str  # 最终状态
+    sql_stopped_reason: str | None  # 停止原因
+    sql_correction_summary: dict[str, Any]  # 校正总结
 
-    error: str  # 校验SQL时出现的错误信息
+    error: str  # 校验SQL时出现的错误信息（兼容旧字段）

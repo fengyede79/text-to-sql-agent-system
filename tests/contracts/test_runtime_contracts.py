@@ -265,3 +265,30 @@ def test_recall_hit_state_has_score_and_keyword_summary_fields():
         "match_count",
         "score_history",
     }
+
+
+# ---------------------------------------------------------------------------
+# DataAgentState SQL-correction contract
+# ---------------------------------------------------------------------------
+
+
+def test_data_agent_state_has_sql_correction_fields():
+    required_keys = {
+        "sql",
+        "generated_sql",
+        "current_sql",
+        "sql_validation_result",
+        "sql_execution_result",
+        "sql_classifier_result",
+        "sql_failure_class",
+        "sql_failure_detail",
+        "sql_repair_count",
+        "sql_repair_history",
+        "final_sql",
+        "final_sql_status",
+        "sql_stopped_reason",
+        "sql_correction_summary",
+        "error",
+    }
+
+    assert required_keys.issubset(set(DataAgentState.__annotations__.keys()))

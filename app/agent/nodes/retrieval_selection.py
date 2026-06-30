@@ -99,33 +99,39 @@ async def _backfill_metric_columns(
     metric_infos: list[MetricInfo],
     columns_by_id: dict[str, ColumnInfo],
     meta_mysql_repository,
-) -> dict[str, ColumnInfo]:
+) -> tuple[dict[str, ColumnInfo], int]:
+    missing_columns_count = 0
     for metric in metric_infos:
         for column_id in metric.relevant_columns:
             if column_id not in columns_by_id:
                 column_info = await meta_mysql_repository.get_column_info_by_id(column_id)
                 if column_info is not None:
                     columns_by_id[column_id] = column_info
-    return columns_by_id
+                else:
+                    missing_columns_count += 1
+    return columns_by_id, missing_columns_count
 
 
 async def _merge_value_examples(
     value_infos: list[ValueInfo],
     columns_by_id: dict[str, ColumnInfo],
     meta_mysql_repository,
-) -> dict[str, ColumnInfo]:
+) -> tuple[dict[str, ColumnInfo], int]:
+    missing_columns_count = 0
     for value_info in value_infos:
         column_id = value_info.column_id
         if column_id not in columns_by_id:
             column_info = await meta_mysql_repository.get_column_info_by_id(column_id)
             if column_info is not None:
                 columns_by_id[column_id] = column_info
+            else:
+                missing_columns_count += 1
         column_info = columns_by_id.get(column_id)
         if column_info is None:
             continue
         if value_info.value not in column_info.examples:
             column_info.examples.append(value_info.value)
-    return columns_by_id
+    return columns_by_id, missing_columns_count
 
 
 async def _backfill_key_columns(
@@ -197,16 +203,17 @@ async def retrieval_selection(state: DataAgentState, runtime: Runtime[DataAgentC
         }
 
         columns_by_id = {column.id: column for column in retrieved_columns}
-        columns_by_id = await _backfill_metric_columns(
+        columns_by_id, missing_cols_1 = await _backfill_metric_columns(
             retrieved_metrics,
             columns_by_id,
             meta_mysql_repository,
         )
-        columns_by_id = await _merge_value_examples(
+        columns_by_id, missing_cols_2 = await _merge_value_examples(
             retrieved_values,
             columns_by_id,
             meta_mysql_repository,
         )
+        missing_columns_count = missing_cols_1 + missing_cols_2
         columns_by_id = await _backfill_key_columns(
             columns_by_id,
             meta_mysql_repository,
@@ -242,9 +249,11 @@ async def retrieval_selection(state: DataAgentState, runtime: Runtime[DataAgentC
         selected_table_ids = sorted(_table_score, key=lambda tid: _table_score[tid], reverse=True)
         selected_tables: list[RetrievalCandidate] = []
         table_infos: list[TableInfoState] = []
+        missing_tables_count = 0
         for table_id in selected_table_ids:
             table: TableInfo | None = await meta_mysql_repository.get_table_info_by_id(table_id)
             if table is None:
+                missing_tables_count += 1
                 logger.warning(f"skip missing table metadata during retrieval selection: {table_id}")
                 continue
             columns = [
@@ -302,6 +311,12 @@ async def retrieval_selection(state: DataAgentState, runtime: Runtime[DataAgentC
                 "value_candidates": len(value_candidates),
                 "score_strategy": "backend_scores_plus_type_weights",
                 "selected_total": len(selected_metrics) + len(selected_dimensions) + len(selected_filters),
+                "selection_mode": "score_enhanced" if any(
+                    candidate.raw_score is not None
+                    for candidate in metric_candidates + column_candidates + value_candidates
+                ) else "rule_only_fallback",
+                "missing_tables_count": missing_tables_count,
+                "missing_columns_count": missing_columns_count,
             },
             prompt_context="",
         )

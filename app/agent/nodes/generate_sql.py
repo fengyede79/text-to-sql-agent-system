@@ -64,7 +64,18 @@ async def generate_sql(state: DataAgentState, runtime: Runtime[DataAgentContext]
         )
         logger.info(f"生成的SQL：{result}")
         writer({"type": "progress", "step": step, "status": "success"})
-        return {"sql": result}
+        return {
+            "sql": result,
+            "generated_sql": result,
+            "current_sql": result,
+            "sql_repair_count": 0,
+            "sql_repair_history": [],
+            "sql_failure_class": None,
+            "sql_failure_detail": None,
+            "final_sql": "",
+            "final_sql_status": "",
+            "sql_stopped_reason": None,
+        }
 
     except Exception as e:
         logger.error(f"{step} failed: {e}")

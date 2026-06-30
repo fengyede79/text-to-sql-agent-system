@@ -1,10 +1,15 @@
 """Tests for SQL failure-aware correction chain."""
 
+import asyncio
+from unittest.mock import patch
+
 from app.agent.sql_correction_types import (
     SQLExecutionResult,
     SQLRepairAttempt,
     SQLValidationResult,
 )
+from app.agent.nodes.generate_sql import generate_sql
+from app.agent.nodes.validate_sql import validate_sql
 
 
 def test_sql_correction_types_capture_structured_chain_state():
@@ -34,3 +39,73 @@ def test_sql_correction_types_capture_structured_chain_state():
     assert validation.is_valid is False
     assert execution.status == "failed"
     assert repair.failure_class == "identifier_error"
+
+
+class _Runtime:
+    def __init__(self, context=None):
+        self.context = context or {}
+        self.messages = []
+
+    @property
+    def stream_writer(self):
+        return self.messages.append
+
+
+class _DWRepository:
+    def __init__(self):
+        self.validated_sql = None
+
+    async def validate(self, sql):
+        self.validated_sql = sql
+        raise Exception("Unknown column 'region'")
+
+
+def test_generate_sql_populates_generated_and_current_sql():
+    state = {
+        "query": "GMV",
+        "table_infos": [],
+        "metric_infos": [],
+        "date_info": {"date": "2026-07-01", "weekday": "Wednesday", "quarter": "Q3"},
+        "db_info": {"dialect": "mysql", "version": "8.0"},
+        "retrieval_prompt_context": "Resolved Metrics:\n- GMV",
+    }
+
+    async def _run():
+        with patch("app.agent.nodes.generate_sql.load_prompt", return_value="{query}"), patch(
+            "app.agent.nodes.generate_sql.StrOutputParser"
+        ) as parser_mock, patch(
+            "app.agent.nodes.generate_sql.PromptTemplate"
+        ) as prompt_mock:
+            parser_mock.return_value = object()
+
+            class _Chain:
+                async def ainvoke(self, payload):
+                    return "select 1"
+
+            prompt_mock.return_value.__or__.return_value.__or__.return_value = _Chain()
+            return await generate_sql(state, _Runtime())
+
+    result = asyncio.run(_run())
+
+    assert result["sql"] == "select 1"
+    assert result["generated_sql"] == "select 1"
+    assert result["current_sql"] == "select 1"
+    assert result["sql_repair_count"] == 0
+    assert result["sql_repair_history"] == []
+
+
+def test_validate_sql_returns_structured_validation_result_for_retryable_error():
+    repository = _DWRepository()
+    state = {
+        "sql": "select stale_column from fact_order",
+        "current_sql": "select region from fact_order",
+    }
+    runtime = _Runtime({"dw_mysql_repository": repository})
+
+    result = asyncio.run(validate_sql(state, runtime))
+
+    assert result["error"] == "Unknown column 'region'"
+    assert result["sql_validation_result"]["is_valid"] is False
+    assert result["sql_validation_result"]["normalized_sql"] == "select region from fact_order"
+    assert result["sql_failure_detail"] == "Unknown column 'region'"
+    assert repository.validated_sql == "select region from fact_order"

@@ -91,3 +91,35 @@ def test_es_repository_exposes_score_without_summary_fields():
     assert hits[0].score == 1.37
     assert hits[0].matched_keywords == []
     assert hits[0].score_history == []
+
+
+from app.agent.recall_result_types import ColumnRecallHit, merge_recall_hit
+
+
+def test_merge_recall_hit_keeps_best_score_and_unique_keywords():
+    current = ColumnRecallHit(
+        entity_id="col-region",
+        entity_name="region_name",
+        score=0.88,
+        payload={"name": "region_name"},
+        matched_keywords=["区域"],
+        match_count=1,
+        score_history=[0.88],
+    )
+    incoming = ColumnRecallHit(
+        entity_id="col-region",
+        entity_name="region_name",
+        score=0.93,
+        payload={"name": "region_name_new"},
+        matched_keywords=["华北地区"],
+        match_count=1,
+        score_history=[0.93],
+    )
+
+    merged = merge_recall_hit(current, incoming)
+
+    assert merged.score == 0.93
+    assert merged.payload == {"name": "region_name_new"}
+    assert merged.matched_keywords == ["区域", "华北地区"]
+    assert merged.match_count == 2
+    assert merged.score_history == [0.88, 0.93]

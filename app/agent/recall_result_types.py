@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 
@@ -28,3 +28,15 @@ class ColumnRecallHit(RecallHit):
 @dataclass
 class ValueRecallHit(RecallHit):
     pass
+
+
+def merge_recall_hit(current: RecallHit, incoming: RecallHit) -> RecallHit:
+    best = incoming if incoming.score > current.score else current
+    keywords = list(dict.fromkeys(current.matched_keywords + incoming.matched_keywords))
+    scores = current.score_history + incoming.score_history
+    return replace(
+        best,
+        matched_keywords=keywords,
+        match_count=len(keywords),
+        score_history=scores,
+    )

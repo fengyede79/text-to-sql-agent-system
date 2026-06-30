@@ -1,1 +1,1 @@
-"""Tests for business-level agent behavior."""
+"""Tests for agent-level behavior and signal plumbing."""

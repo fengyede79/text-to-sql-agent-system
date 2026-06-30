@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 
@@ -10,6 +10,9 @@ class RecallHit:
     entity_name: str
     score: float
     payload: dict[str, Any]
+    matched_keywords: list[str] = field(default_factory=list)
+    match_count: int = 0
+    score_history: list[float] = field(default_factory=list)
 
 
 @dataclass

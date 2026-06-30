@@ -246,3 +246,22 @@ def test_data_agent_state_includes_retrieval_selection_fields():
     }
 
     assert expected_keys.issubset(set(DataAgentState.__annotations__.keys()))
+
+
+# ---------------------------------------------------------------------------
+# RecallHitState contract
+# ---------------------------------------------------------------------------
+
+from app.agent.state import RecallHitState
+
+
+def test_recall_hit_state_has_score_and_keyword_summary_fields():
+    assert set(RecallHitState.__annotations__.keys()) == {
+        "entity_id",
+        "entity_name",
+        "score",
+        "payload",
+        "matched_keywords",
+        "match_count",
+        "score_history",
+    }

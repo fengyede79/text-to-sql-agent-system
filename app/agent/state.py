@@ -67,6 +67,9 @@ class RecallHitState(TypedDict):
     entity_name: str
     score: float
     payload: dict[str, Any]
+    matched_keywords: list[str]
+    match_count: int
+    score_history: list[float]
 
 
 class RetrievalCandidateState(TypedDict, total=False):

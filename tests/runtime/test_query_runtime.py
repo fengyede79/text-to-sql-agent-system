@@ -251,3 +251,10 @@ def test_query_runtime_logs_normalized_event_emission():
     assert bind_payloads[2]["event_type"] == "completed"
     assert bind_payloads[2]["terminal_state"] == "completed"
     assert "elapsed_ms" in bind_payloads[2]
+
+
+def test_query_runtime_uses_graph_with_retrieval_selection_node():
+    from app.agent.graph import graph_builder
+
+    assert "retrieval_selection" in graph_builder.nodes
+    assert "merge_retrieved_info" not in graph_builder.nodes

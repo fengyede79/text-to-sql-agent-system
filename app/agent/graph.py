@@ -18,7 +18,7 @@ from app.agent.nodes.extract_keywords import extract_keywords
 from app.agent.nodes.filter_metric import filter_metric
 from app.agent.nodes.filter_table import filter_table
 from app.agent.nodes.generate_sql import generate_sql
-from app.agent.nodes.merge_retrieved_info import merge_retrieved_info
+from app.agent.nodes.retrieval_selection import retrieval_selection
 from app.agent.nodes.recall_column import recall_column
 from app.agent.nodes.recall_metric import recall_metric
 from app.agent.nodes.recall_value import recall_value
@@ -34,7 +34,7 @@ graph_builder.add_node("extract_keywords", extract_keywords)
 graph_builder.add_node("recall_column", recall_column)
 graph_builder.add_node("recall_value", recall_value)
 graph_builder.add_node("recall_metric", recall_metric)
-graph_builder.add_node("merge_retrieved_info", merge_retrieved_info)
+graph_builder.add_node("retrieval_selection", retrieval_selection)
 graph_builder.add_node("filter_metric", filter_metric)
 graph_builder.add_node("filter_table", filter_table)
 graph_builder.add_node("add_extra_context", add_extra_context)
@@ -52,13 +52,13 @@ graph_builder.add_edge("extract_keywords", "recall_value")
 graph_builder.add_edge("extract_keywords", "recall_metric")
 
 # Merge the recall results once all parallel branches complete.
-graph_builder.add_edge("recall_column", "merge_retrieved_info")
-graph_builder.add_edge("recall_value", "merge_retrieved_info")
-graph_builder.add_edge("recall_metric", "merge_retrieved_info")
+graph_builder.add_edge("recall_column", "retrieval_selection")
+graph_builder.add_edge("recall_value", "retrieval_selection")
+graph_builder.add_edge("recall_metric", "retrieval_selection")
 
 # Split the merged results into table filtering and metric filtering.
-graph_builder.add_edge("merge_retrieved_info", "filter_table")
-graph_builder.add_edge("merge_retrieved_info", "filter_metric")
+graph_builder.add_edge("retrieval_selection", "filter_table")
+graph_builder.add_edge("retrieval_selection", "filter_metric")
 
 # Rejoin the filtered outputs before SQL generation and validation.
 graph_builder.add_edge("filter_table", "add_extra_context")

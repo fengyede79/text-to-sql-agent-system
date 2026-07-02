@@ -11,6 +11,7 @@ import pytest
 from app.eval.runner import (
     _aggregate_metrics,
     _build_report,
+    RealGraphInvoker,
     load_scenarios_from_file,
     run_eval,
     run_scenarios,
@@ -275,3 +276,31 @@ class TestRunEval:
         with open(output_path, encoding="utf-8") as f:
             loaded = json.load(f)
         assert loaded["scenario_count"] == 1
+
+
+class TestRealGraphInvoker:
+    def test_real_graph_invoker_passes_context_keyword_to_graph(self, monkeypatch):
+        captured: dict[str, object] = {}
+        expected_context = {"embedding_client": object()}
+
+        class _Factory:
+            async def create(self):
+                return expected_context
+
+        class _Graph:
+            async def ainvoke(self, input, *, context):
+                captured["input"] = input
+                captured["context"] = context
+                return {"ok": True}
+
+        monkeypatch.setattr("app.agent.graph.graph", _Graph())
+
+        async def _run():
+            invoker = RealGraphInvoker(_Factory())
+            return await invoker.ainvoke("test query")
+
+        result = asyncio.run(_run())
+
+        assert result == {"ok": True}
+        assert captured["input"] == {"query": "test query"}
+        assert captured["context"] is expected_context

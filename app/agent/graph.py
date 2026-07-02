@@ -104,8 +104,17 @@ graph_builder.add_conditional_edges(
         "finalize_sql_result": "finalize_sql_result",
     },
 )
-# correct_sql -> validate_sql (re-validate after repair)
-graph_builder.add_edge("correct_sql", "validate_sql")
+# correct_sql -> finalize (if repair loop decided to stop) or validate_sql (if a new SQL was produced)
+graph_builder.add_conditional_edges(
+    source="correct_sql",
+    path=lambda state: "finalize_sql_result"
+    if state.get("sql_stopped_reason") is not None
+    else "validate_sql",
+    path_map={
+        "finalize_sql_result": "finalize_sql_result",
+        "validate_sql": "validate_sql",
+    },
+)
 graph_builder.add_edge("finalize_sql_result", END)
 
 # Compile the graph once so the runtime can reuse it as the execution entrypoint.

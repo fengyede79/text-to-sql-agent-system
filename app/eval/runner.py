@@ -193,6 +193,6 @@ class RealGraphInvoker:
         context = await self._context_factory.create()
         result = await graph.ainvoke(
             {"query": query},
-            config={"context": context},
+            context=context,
         )
         return result

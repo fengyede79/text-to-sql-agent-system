@@ -310,6 +310,109 @@ def test_graph_repairs_retryable_identifier_failure_and_finishes_successfully():
     assert result["sql_repair_count"] == 1
 
 
+class _DWRepeatedNonProgressRepository:
+    def __init__(self):
+        self.validate_calls = 0
+
+    async def validate(self, sql):
+        self.validate_calls += 1
+        raise Exception("Unknown column 'region' in 'where clause'")
+
+    async def run(self, sql):
+        raise AssertionError("run should not be called when validation never succeeds")
+
+    async def get_db_info(self):
+        return {"dialect": "mysql", "version": "8.0"}
+
+
+def test_graph_finalizes_when_correct_sql_stops_with_repeated_non_progress():
+    dw_repo = _DWRepeatedNonProgressRepository()
+    runtime_context = {
+        "meta_mysql_repository": MagicMock(),
+        "dw_mysql_repository": dw_repo,
+        "embedding_client": AsyncMock(),
+        "column_qdrant_repository": AsyncMock(),
+        "metric_qdrant_repository": AsyncMock(),
+        "value_es_repository": AsyncMock(),
+    }
+    state = {
+        "query": "中国总销售额",
+        "keywords": [],
+        "retrieved_column_infos": [],
+        "retrieved_metric_infos": [],
+        "retrieved_value_infos": [],
+        "recalled_metric_hits": [],
+        "recalled_column_hits": [],
+        "recalled_value_hits": [],
+        "metric_candidates": [],
+        "column_candidates": [],
+        "value_candidates": [],
+        "table_candidates": [],
+        "retrieval_selection_result": {
+            "selected_metrics": [],
+            "selected_dimensions": [],
+            "selected_filters": [],
+            "selected_tables": [],
+            "dropped_candidates": [],
+            "selection_summary": {},
+            "prompt_context": "",
+        },
+        "retrieval_prompt_context": "",
+        "table_infos": [],
+        "metric_infos": [],
+        "date_info": {"date": "2026-07-01", "weekday": "Wednesday", "quarter": "Q3"},
+        "db_info": {"dialect": "mysql", "version": "8.0"},
+        "sql": "SELECT SUM(fact_order.order_amount) AS 总销售额 FROM fact_order WHERE fact_order.region = '中国'",
+        "generated_sql": "SELECT SUM(fact_order.order_amount) AS 总销售额 FROM fact_order WHERE fact_order.region = '中国'",
+        "current_sql": "SELECT SUM(fact_order.order_amount) AS 总销售额 FROM fact_order WHERE fact_order.region = '中国'",
+        "error": "Unknown column 'region' in 'where clause'",
+        "sql_failure_detail": "Unknown column 'region' in 'where clause'",
+        "sql_failure_class": "identifier_error",
+        "sql_classifier_result": {
+            "failure_class": "identifier_error",
+            "failure_message": "Unknown column 'region' in 'where clause'",
+            "failure_location": None,
+            "retryable": True,
+            "classifier_summary": "identifier_lookup_failed",
+        },
+        "sql_repair_count": 1,
+        "sql_repair_history": [
+            {
+                "attempt": 1,
+                "input_sql": "SELECT SUM(fact_order.order_amount) AS 总销售额 FROM fact_order WHERE fact_order.region = '中国'",
+                "failure_class": "identifier_error",
+                "repair_strategy": "identifier_lookup_failed",
+                "output_sql": "SELECT SUM(fact_order.order_amount) AS 总销售额 FROM fact_order WHERE fact_order.region = '中国'",
+                "execution_status": "repaired",
+            }
+        ],
+        "sql_execution_result": {
+            "status": "failed",
+            "rows": [],
+            "error_message": "Unknown column 'region' in 'where clause'",
+            "error_code": None,
+            "error_location": None,
+        },
+        "sql_validation_result": {
+            "is_valid": False,
+            "validation_errors": ["Unknown column 'region' in 'where clause'"],
+            "validation_warnings": [],
+            "normalized_sql": "SELECT SUM(fact_order.order_amount) AS 总销售额 FROM fact_order WHERE fact_order.region = '中国'",
+            "validator_summary": "validation_failed",
+        },
+    }
+
+    async def _run():
+        return await graph.ainvoke(state, context=runtime_context)
+
+    result = asyncio.run(_run())
+
+    assert result["final_sql_status"] == "failed"
+    assert result["sql_stopped_reason"] == "repeated_non_progress"
+    assert result["sql_correction_summary"]["stopped_reason"] == "repeated_non_progress"
+    assert dw_repo.validate_calls == 2
+
+
 from app.agent.nodes.finalize_sql_result import finalize_sql_result
 
 

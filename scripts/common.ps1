@@ -4,22 +4,22 @@ $PSNativeCommandUseErrorActionPreference = $false
 
 function Write-Step {
     param([string]$Message)
-    Write-Host "[shopkeeper-agent] $Message" -ForegroundColor Cyan
+    Write-Host "[query-agent] $Message" -ForegroundColor Cyan
 }
 
 function Write-WarnStep {
     param([string]$Message)
-    Write-Host "[shopkeeper-agent] $Message" -ForegroundColor Yellow
+    Write-Host "[query-agent] $Message" -ForegroundColor Yellow
 }
 
 function Write-SuccessStep {
     param([string]$Message)
-    Write-Host "[shopkeeper-agent] $Message" -ForegroundColor Green
+    Write-Host "[query-agent] $Message" -ForegroundColor Green
 }
 
 function Fail-Step {
     param([string]$Message)
-    throw "[shopkeeper-agent] $Message"
+    throw "[query-agent] $Message"
 }
 
 function Test-CommandExists {

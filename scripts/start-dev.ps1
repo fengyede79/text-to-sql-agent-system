@@ -9,7 +9,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 if ($BackendOnly -and $FrontendOnly) {
-    throw "[shopkeeper-agent] -BackendOnly and -FrontendOnly cannot be used together."
+    throw "[query-agent] -BackendOnly and -FrontendOnly cannot be used together."
 }
 
 $ProjectRoot = Split-Path -Parent $PSScriptRoot

@@ -1,7 +1,7 @@
 [project]
-name = "shopkeeper-agent"
+name = "intelligent-query-agent"
 version = "0.1.0"
-description = "Add your description here"
+description = "A retrieval-to-SQL agent with structured observability, bounded correction, and scenario-based quality evaluation."
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [

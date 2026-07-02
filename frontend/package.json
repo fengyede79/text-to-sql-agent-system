@@ -1,6 +1,6 @@
 {
-  "name": "shopkeeper-agent-frontend",
-  "description": "电商问数智能体前端项目，提供聊天式问数界面和 SSE 流程展示。",
+  "name": "intelligent-query-agent-frontend",
+  "description": "智能问数 Agent 前端项目，提供聊天式问数界面和 SSE 流程展示。",
   "private": true,
   "version": "0.1.0",
   "type": "module",

@@ -210,6 +210,18 @@ def test_query_runtime_and_context_use_embedding_client_protocol():
 
 
 def test_query_runtime_logs_normalized_event_emission():
+    preflight_decider = FakePreflightDecider(
+        {
+            "action": "run_query",
+            "intent": "data_query",
+            "confidence": 0.6,
+            "message": None,
+            "clarification_questions": [],
+            "missing_slots": [],
+            "normalized_query": "sales by region",
+            "reason": "default_allow",
+        }
+    )
     runtime = QueryRuntime(
         meta_mysql_repository=object(),
         embedding_client=object(),
@@ -220,6 +232,7 @@ def test_query_runtime_logs_normalized_event_emission():
         graph_runner=FakeGraphRunner(
             chunks=[{"type": "progress", "step": "extract_keywords", "status": "running"}]
         ),
+        preflight_decider=preflight_decider,
     )
 
     async def collect():

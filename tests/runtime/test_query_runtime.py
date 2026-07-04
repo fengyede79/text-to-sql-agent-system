@@ -306,3 +306,87 @@ def test_query_runtime_preflight_run_query_preserves_graph_execution():
     assert len(fake_runner.calls) == 1
     assert chunks[0]["type"] == "progress"
     assert chunks[-1]["type"] == "completed"
+
+
+def test_query_runtime_preflight_clarification_skips_graph_and_completes():
+    fake_runner = FakeGraphRunner(
+        chunks=[{"type": "progress", "step": "should_not_run", "status": "running"}]
+    )
+    preflight_decider = FakePreflightDecider(
+        {
+            "action": "ask_clarification",
+            "intent": "ambiguous_data_query",
+            "confidence": 0.9,
+            "message": "你想看哪个指标？",
+            "clarification_questions": ["你想看哪个指标？"],
+            "missing_slots": ["metric"],
+            "normalized_query": "最近经营情况怎么样",
+            "reason": "missing_metric",
+        }
+    )
+    runtime = QueryRuntime(
+        meta_mysql_repository=object(),
+        embedding_client=object(),
+        dw_mysql_repository=object(),
+        column_qdrant_repository=object(),
+        metric_qdrant_repository=object(),
+        value_es_repository=object(),
+        graph_runner=fake_runner,
+        preflight_decider=preflight_decider,
+    )
+
+    async def collect():
+        return [chunk async for chunk in runtime.stream("最近经营情况怎么样")]
+
+    chunks = asyncio.run(collect())
+
+    assert fake_runner.calls == []
+    assert [chunk["type"] for chunk in chunks] == ["result", "completed"]
+    assert chunks[0]["payload"]["data"] == {
+        "kind": "clarification",
+        "message": "你想看哪个指标？",
+        "questions": ["你想看哪个指标？"],
+        "missing_slots": ["metric"],
+        "reason": "missing_metric",
+    }
+
+
+def test_query_runtime_preflight_direct_message_skips_graph_and_completes():
+    fake_runner = FakeGraphRunner(
+        chunks=[{"type": "progress", "step": "should_not_run", "status": "running"}]
+    )
+    preflight_decider = FakePreflightDecider(
+        {
+            "action": "direct_message",
+            "intent": "chitchat",
+            "confidence": 0.95,
+            "message": "我主要可以帮你做经营数据查询。",
+            "clarification_questions": [],
+            "missing_slots": [],
+            "normalized_query": "你好",
+            "reason": "chitchat",
+        }
+    )
+    runtime = QueryRuntime(
+        meta_mysql_repository=object(),
+        embedding_client=object(),
+        dw_mysql_repository=object(),
+        column_qdrant_repository=object(),
+        metric_qdrant_repository=object(),
+        value_es_repository=object(),
+        graph_runner=fake_runner,
+        preflight_decider=preflight_decider,
+    )
+
+    async def collect():
+        return [chunk async for chunk in runtime.stream("你好")]
+
+    chunks = asyncio.run(collect())
+
+    assert fake_runner.calls == []
+    assert [chunk["type"] for chunk in chunks] == ["result", "completed"]
+    assert chunks[0]["payload"]["data"] == {
+        "kind": "message",
+        "message": "我主要可以帮你做经营数据查询。",
+        "reason": "chitchat",
+    }

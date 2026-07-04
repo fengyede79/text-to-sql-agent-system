@@ -6,7 +6,13 @@ from typing import TYPE_CHECKING, Protocol, TypedDict
 
 from app.agent.context import DataAgentContext, EmbeddingClient
 from app.core.log import logger
-from app.events import EventEnvelope, RawGraphChunk, build_completed_event, normalize_graph_chunk
+from app.events import (
+    EventEnvelope,
+    RawGraphChunk,
+    build_completed_event,
+    build_result_event,
+    normalize_graph_chunk,
+)
 from app.observability import build_query_event_record, build_query_lifecycle_record
 from app.runtime.query_preflight import QueryPreflightDecider, build_default_preflight_decider
 
@@ -81,6 +87,35 @@ class QueryRuntime:
         )
         logger.bind(**preflight_record).info("query preflight decision")
 
+        if preflight_decision["action"] in {"ask_clarification", "direct_message"}:
+            result_event = build_result_event(
+                data=self._build_preflight_result_payload(preflight_decision)
+            )
+            logger.bind(
+                **build_query_event_record(
+                    layer="runtime",
+                    action="query_preflight_event_emitted",
+                    query_text=query,
+                    status="ok",
+                    event=result_event,
+                )
+            ).info("query preflight emitted event")
+            yield result_event
+
+            completed_event = build_completed_event()
+            logger.bind(
+                **build_query_event_record(
+                    layer="runtime",
+                    action="query_runtime_completed",
+                    query_text=query,
+                    status="ok",
+                    event=completed_event,
+                    elapsed_ms=(perf_counter() - started) * 1000,
+                )
+            ).info("query runtime completed")
+            yield completed_event
+            return
+
         state = QueryInputState(query=query)
         context = DataAgentContext(
             column_qdrant_repository=self.column_qdrant_repository,
@@ -136,6 +171,22 @@ class QueryRuntime:
                 )
             ).error("query runtime failed")
             raise
+
+    @staticmethod
+    def _build_preflight_result_payload(preflight_decision):
+        if preflight_decision["action"] == "ask_clarification":
+            return {
+                "kind": "clarification",
+                "message": preflight_decision["message"],
+                "questions": preflight_decision["clarification_questions"],
+                "missing_slots": preflight_decision["missing_slots"],
+                "reason": preflight_decision["reason"],
+            }
+        return {
+            "kind": "message",
+            "message": preflight_decision["message"],
+            "reason": preflight_decision["reason"],
+        }
 
     @staticmethod
     def _default_graph_runner() -> GraphRunner:

@@ -157,6 +157,7 @@ class QueryPreflightDecision(TypedDict):
     confidence: float
     message: str | None
     clarification_questions: list[str]
+    missing_slots: list[str]
     normalized_query: str
     reason: str
 ```
@@ -212,6 +213,7 @@ Representative payload:
     "What time range should I use?",
     "Which dimension should the result be grouped by?"
   ],
+  "missing_slots": ["metric", "time_range", "dimension"],
   "reason": "query_too_short_or_underspecified"
 }
 ```
@@ -411,6 +413,7 @@ After this design is accepted, write an implementation plan for the small backen
 The implementation should focus on:
 
 - adding the preflight module
+- adding preflight model configuration and the strict JSON prompt
 - injecting the decider into `QueryRuntime`
 - adding early-exit event emission in `QueryRuntime.stream()`
 - adding focused unit tests

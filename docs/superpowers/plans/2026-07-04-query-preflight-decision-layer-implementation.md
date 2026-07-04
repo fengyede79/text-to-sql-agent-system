@@ -418,7 +418,11 @@ import asyncio
 import json
 from dataclasses import dataclass
 
-from app.runtime.query_preflight import SemanticQueryPreflightDecider
+from app.runtime.query_preflight import (
+    SemanticQueryPreflightDecider,
+    _render_prompt,
+    parse_preflight_decision,
+)
 
 
 @dataclass
@@ -452,6 +456,26 @@ def _decision_json(**overrides):
     }
     payload.update(overrides)
     return json.dumps(payload, ensure_ascii=False)
+
+
+def test_preflight_prompt_rendering_preserves_json_schema_braces():
+    rendered = _render_prompt(
+        'schema: {"action": "run_query"}\nUser query:\n{query}',
+        query="最近经营情况怎么样",
+    )
+
+    assert '{"action": "run_query"}' in rendered
+    assert "最近经营情况怎么样" in rendered
+
+
+def test_parse_preflight_decision_accepts_json_fenced_model_output():
+    decision = parse_preflight_decision(
+        "```json\n" + _decision_json(action="run_query") + "\n```",
+        original_query="最近经营情况怎么样",
+    )
+
+    assert decision["action"] == "run_query"
+    assert decision["message"] is None
 
 
 def test_semantic_decider_uses_small_model_when_confident():
@@ -508,10 +532,10 @@ def test_semantic_decider_defaults_to_run_query_when_both_models_fail():
 Run:
 
 ```bash
-uv run pytest tests/runtime/test_query_preflight.py::test_semantic_decider_uses_small_model_when_confident tests/runtime/test_query_preflight.py::test_semantic_decider_uses_fallback_model_for_low_confidence tests/runtime/test_query_preflight.py::test_semantic_decider_defaults_to_run_query_when_both_models_fail -q
+uv run pytest tests/runtime/test_query_preflight.py::test_preflight_prompt_rendering_preserves_json_schema_braces tests/runtime/test_query_preflight.py::test_parse_preflight_decision_accepts_json_fenced_model_output tests/runtime/test_query_preflight.py::test_semantic_decider_uses_small_model_when_confident tests/runtime/test_query_preflight.py::test_semantic_decider_uses_fallback_model_for_low_confidence tests/runtime/test_query_preflight.py::test_semantic_decider_defaults_to_run_query_when_both_models_fail -q
 ```
 
-Expected: FAIL because `SemanticQueryPreflightDecider` does not exist.
+Expected: FAIL because `SemanticQueryPreflightDecider`, `_render_prompt`, and `parse_preflight_decision` do not exist.
 
 - [ ] **Step 3: Implement semantic decider**
 
@@ -536,8 +560,23 @@ def _load_preflight_prompt() -> str:
     )
 
 
+def _render_prompt(prompt_template: str, *, query: str) -> str:
+    return prompt_template.replace("{query}", query)
+
+
+def _strip_json_fences(raw_content: str) -> str:
+    content = raw_content.strip()
+    if content.startswith("```json"):
+        content = content.removeprefix("```json").strip()
+    elif content.startswith("```"):
+        content = content.removeprefix("```").strip()
+    if content.endswith("```"):
+        content = content.removesuffix("```").strip()
+    return content
+
+
 def parse_preflight_decision(raw_content: str, *, original_query: str) -> QueryPreflightDecision:
-    payload = json.loads(raw_content)
+    payload = json.loads(_strip_json_fences(raw_content))
     action = payload.get("action")
     intent = payload.get("intent")
     confidence = float(payload.get("confidence", 0.0))
@@ -594,7 +633,7 @@ class SemanticQueryPreflightDecider:
 
     async def _try_model(self, model: Any, *, query: str) -> QueryPreflightDecision | None:
         try:
-            prompt = self.prompt_template.format(query=query)
+            prompt = _render_prompt(self.prompt_template, query=query)
             response = await model.ainvoke(prompt)
             return parse_preflight_decision(_extract_content(response), original_query=query)
         except Exception:
@@ -606,7 +645,7 @@ class SemanticQueryPreflightDecider:
 Run:
 
 ```bash
-uv run pytest tests/runtime/test_query_preflight.py::test_semantic_decider_uses_small_model_when_confident tests/runtime/test_query_preflight.py::test_semantic_decider_uses_fallback_model_for_low_confidence tests/runtime/test_query_preflight.py::test_semantic_decider_defaults_to_run_query_when_both_models_fail -q
+uv run pytest tests/runtime/test_query_preflight.py::test_preflight_prompt_rendering_preserves_json_schema_braces tests/runtime/test_query_preflight.py::test_parse_preflight_decision_accepts_json_fenced_model_output tests/runtime/test_query_preflight.py::test_semantic_decider_uses_small_model_when_confident tests/runtime/test_query_preflight.py::test_semantic_decider_uses_fallback_model_for_low_confidence tests/runtime/test_query_preflight.py::test_semantic_decider_defaults_to_run_query_when_both_models_fail -q
 ```
 
 Expected: PASS.

@@ -8,6 +8,7 @@ from app.agent.context import DataAgentContext, EmbeddingClient
 from app.core.log import logger
 from app.events import EventEnvelope, RawGraphChunk, build_completed_event, normalize_graph_chunk
 from app.observability import build_query_event_record, build_query_lifecycle_record
+from app.runtime.query_preflight import QueryPreflightDecider, build_default_preflight_decider
 
 if TYPE_CHECKING:
     from app.repositories.es.value_es_repository import ValueESRepository
@@ -41,6 +42,7 @@ class QueryRuntime:
         metric_qdrant_repository: MetricQdrantRepository,
         value_es_repository: ValueESRepository,
         graph_runner: GraphRunner | None = None,
+        preflight_decider: QueryPreflightDecider | None = None,
     ) -> None:
         self.meta_mysql_repository = meta_mysql_repository
         self.embedding_client = embedding_client
@@ -49,6 +51,7 @@ class QueryRuntime:
         self.metric_qdrant_repository = metric_qdrant_repository
         self.value_es_repository = value_es_repository
         self.graph_runner = graph_runner
+        self.preflight_decider = preflight_decider or build_default_preflight_decider()
 
     async def stream(self, query: str) -> AsyncIterator[EventEnvelope]:
         started = perf_counter()
@@ -60,6 +63,23 @@ class QueryRuntime:
                 status="started",
             )
         ).info("query runtime started")
+
+        preflight_decision = await self.preflight_decider.decide(query)
+        preflight_record = build_query_lifecycle_record(
+            layer="runtime",
+            action="query_preflight_decision",
+            query_text=query,
+            status="ok",
+        )
+        preflight_record.update(
+            {
+                "preflight_action": preflight_decision["action"],
+                "preflight_intent": preflight_decision["intent"],
+                "preflight_confidence": preflight_decision["confidence"],
+                "preflight_reason": preflight_decision["reason"],
+            }
+        )
+        logger.bind(**preflight_record).info("query preflight decision")
 
         state = QueryInputState(query=query)
         context = DataAgentContext(

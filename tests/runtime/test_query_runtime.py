@@ -258,3 +258,51 @@ def test_query_runtime_uses_graph_with_retrieval_selection_node():
 
     assert "retrieval_selection" in graph_builder.nodes
     assert "merge_retrieved_info" not in graph_builder.nodes
+
+
+class FakePreflightDecider:
+    def __init__(self, decision):
+        self.decision = decision
+        self.calls = []
+
+    async def decide(self, query: str):
+        self.calls.append(query)
+        return self.decision
+
+
+def test_query_runtime_preflight_run_query_preserves_graph_execution():
+    fake_runner = FakeGraphRunner(
+        chunks=[{"type": "progress", "step": "extract_keywords", "status": "running"}]
+    )
+    preflight_decider = FakePreflightDecider(
+        {
+            "action": "run_query",
+            "intent": "data_query",
+            "confidence": 0.6,
+            "message": None,
+            "clarification_questions": [],
+            "missing_slots": [],
+            "normalized_query": "sales by region",
+            "reason": "default_allow",
+        }
+    )
+    runtime = QueryRuntime(
+        meta_mysql_repository=object(),
+        embedding_client=object(),
+        dw_mysql_repository=object(),
+        column_qdrant_repository=object(),
+        metric_qdrant_repository=object(),
+        value_es_repository=object(),
+        graph_runner=fake_runner,
+        preflight_decider=preflight_decider,
+    )
+
+    async def collect():
+        return [chunk async for chunk in runtime.stream("sales by region")]
+
+    chunks = asyncio.run(collect())
+
+    assert preflight_decider.calls == ["sales by region"]
+    assert len(fake_runner.calls) == 1
+    assert chunks[0]["type"] == "progress"
+    assert chunks[-1]["type"] == "completed"

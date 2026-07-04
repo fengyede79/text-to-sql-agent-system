@@ -272,7 +272,7 @@ The model should return strict JSON with:
 - reason
 
 The small model is the main semantic decision maker.
-It should be a local lightweight model artifact, such as a GGUF model loaded through a local inference runtime.
+It should be a local lightweight model served by Ollama, using the registered `preflight-qwen2.5:0.5b` model.
 It should not call the remote LLM API.
 It should decide whether a plausible business-language request is complete enough to run or should be clarified first.
 

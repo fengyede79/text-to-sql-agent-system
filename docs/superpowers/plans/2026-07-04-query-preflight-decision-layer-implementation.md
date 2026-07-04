@@ -4,9 +4,9 @@
 
 **Goal:** Add a conservative preflight decision layer before graph execution, using a cascading strategy: rules for obvious cases, a local lightweight model for normal semantic routing, a remote larger model only as fallback, and existing graph execution as the final safety fallback.
 
-**Architecture:** Keep `/api/query`, `QueryService`, the event envelope, and the LangGraph graph unchanged. Add runtime-local preflight deciders in `app/runtime/query_preflight.py`: a rule decider, a local GGUF semantic decider, a remote fallback decider, and a hybrid decider that runs `rules -> local small model -> remote large model fallback -> default run_query`. `QueryRuntime.stream()` evaluates the hybrid decision before resolving the graph runner.
+**Architecture:** Keep `/api/query`, `QueryService`, the event envelope, and the LangGraph graph unchanged. Add runtime-local preflight deciders in `app/runtime/query_preflight.py`: a rule decider, an Ollama local semantic decider, a remote fallback decider, and a hybrid decider that runs `rules -> local small model -> remote large model fallback -> default run_query`. `QueryRuntime.stream()` evaluates the hybrid decision before resolving the graph runner.
 
-**Tech Stack:** Python 3.14, TypedDict, Protocol, `llama-cpp-python` for the local small model, LangChain `init_chat_model` only for fallback, JSON parsing, pytest, existing SSE event envelope helpers
+**Tech Stack:** Python 3.14, TypedDict, Protocol, Ollama local HTTP API for the small model, LangChain `init_chat_model` only for fallback, JSON parsing, pytest, existing SSE event envelope helpers
 
 ---
 
@@ -27,7 +27,7 @@ The policy is a degradation chain:
 2. Local small semantic model
    - decides normal ambiguous business-language cases
    - outputs strict JSON
-   - runs locally from a GGUF model file
+   - runs locally through Ollama as `preflight-qwen2.5:0.5b`
    - does not call a remote API
    - preferred path for most preflight decisions that rules cannot safely classify
 
@@ -57,7 +57,7 @@ This keeps the first version agent-like without making the front door heavier th
 ### Create
 
 - `app/runtime/query_preflight.py`
-  - Owns preflight types, rule decider, local small-model decider, remote fallback decider, hybrid cascade decider, JSON parsing, model factory, and default decider builder.
+  - Owns preflight types, rule decider, Ollama local small-model decider, remote fallback decider, hybrid cascade decider, JSON parsing, model factory, and default decider builder.
 - `prompts/query_preflight_decision.prompt`
   - Strict JSON prompt for small and fallback semantic preflight models.
 - `tests/runtime/test_query_preflight.py`
@@ -66,11 +66,11 @@ This keeps the first version agent-like without making the front door heavier th
 ### Modify
 
 - `conf/app_config.yaml`
-  - Adds local preflight model path, fallback model, and threshold settings.
+  - Adds Ollama preflight model name, fallback model, and threshold settings.
 - `app/conf/app_config.py`
   - Adds typed `PreflightConfig`.
 - `pyproject.toml`
-  - Adds `llama-cpp-python` for local GGUF inference.
+  - Adds explicit `httpx` dependency for Ollama local HTTP calls.
 - `app/runtime/query_runtime.py`
   - Accepts an optional preflight decider, evaluates it before graph runner resolution, emits early-exit result events, and logs preflight decisions.
 - `app/runtime/__init__.py`
@@ -106,12 +106,10 @@ from app.conf.app_config import app_config
 
 def test_app_config_exposes_preflight_model_settings():
     assert app_config.preflight.enable_semantic is True
-    assert app_config.preflight.local_model_path.endswith(
-        "docker/models/preflight/qwen2.5-0.5b-instruct-gguf/qwen2.5-0.5b-instruct-q4_k_m.gguf"
-    )
+    assert app_config.preflight.local_model_name == "preflight-qwen2.5:0.5b"
+    assert app_config.preflight.local_base_url == "http://127.0.0.1:11434"
     assert app_config.preflight.fallback_model_name == "qwen-plus"
     assert app_config.preflight.confidence_threshold == 0.75
-    assert app_config.preflight.local_context_size == 2048
 ```
 
 - [ ] **Step 2: Run the config test to verify it fails**
@@ -134,8 +132,8 @@ class PreflightConfig:
     """Preflight semantic routing configuration."""
 
     enable_semantic: bool
-    local_model_path: str
-    local_context_size: int
+    local_model_name: str
+    local_base_url: str
     fallback_model_name: str
     confidence_threshold: float
 ```
@@ -162,19 +160,19 @@ In `conf/app_config.yaml`, add:
 ```yaml
 preflight:
   enable_semantic: true
-  local_model_path: docker/models/preflight/qwen2.5-0.5b-instruct-gguf/qwen2.5-0.5b-instruct-q4_k_m.gguf
-  local_context_size: 2048
+  local_model_name: preflight-qwen2.5:0.5b
+  local_base_url: http://127.0.0.1:11434
   fallback_model_name: qwen-plus
   confidence_threshold: 0.75
 ```
 
-The local preflight model does not use `llm.api_key` or `llm.base_url`.
+The local preflight model uses the Ollama HTTP API and does not use `llm.api_key` or `llm.base_url`.
 Only the fallback model reuses the existing remote LLM configuration.
 
 In `pyproject.toml`, add:
 
 ```toml
-"llama-cpp-python>=0.3.0",
+"httpx>=0.28.0",
 ```
 
 - [ ] **Step 4: Run the config test**
@@ -190,7 +188,7 @@ Expected: PASS.
 - [ ] **Step 5: Commit config**
 
 ```bash
-git add conf/app_config.yaml app/conf/app_config.py pyproject.toml tests/runtime/test_query_preflight.py
+git add conf/app_config.yaml app/conf/app_config.py tests/runtime/test_query_preflight.py
 git commit -m "feat: add preflight model config"
 ```
 
@@ -199,44 +197,52 @@ git commit -m "feat: add preflight model config"
 ## Task 2: Prepare The Local Small Preflight Model
 
 **Files:**
-- Create: `docker/models/preflight/qwen2.5-0.5b-instruct-gguf/qwen2.5-0.5b-instruct-q4_k_m.gguf`
+- External local runtime: Ollama
+- External local model: `preflight-qwen2.5:0.5b`
 
-- [ ] **Step 1: Check whether the local model already exists**
-
-Run:
-
-```bash
-Test-Path docker/models/preflight/qwen2.5-0.5b-instruct-gguf/qwen2.5-0.5b-instruct-q4_k_m.gguf
-```
-
-Expected: `False` on a fresh checkout unless the model has already been downloaded manually.
-
-- [ ] **Step 2: Download the GGUF small model**
+- [ ] **Step 1: Verify Ollama sees the local preflight model**
 
 Run:
 
 ```bash
-uv run hf download Qwen/Qwen2.5-0.5B-Instruct-GGUF qwen2.5-0.5b-instruct-q4_k_m.gguf --local-dir docker/models/preflight/qwen2.5-0.5b-instruct-gguf
+ollama list
 ```
 
-Expected: the command downloads the GGUF file into `docker/models/preflight/qwen2.5-0.5b-instruct-gguf/`.
+Expected: output includes:
 
-If this command fails with a Hugging Face metadata or network error, retry after upgrading `huggingface-hub` or download the same file manually from the Hugging Face model page and place it at the configured path.
+```text
+preflight-qwen2.5:0.5b
+```
 
-- [ ] **Step 3: Verify the model file exists**
+On this machine the model is already registered in Ollama and stored under `E:\ollama\models`.
+
+- [ ] **Step 2: If missing, create the Ollama model from the GGUF artifact**
 
 Run:
 
 ```bash
-Test-Path docker/models/preflight/qwen2.5-0.5b-instruct-gguf/qwen2.5-0.5b-instruct-q4_k_m.gguf
+ollama create preflight-qwen2.5:0.5b -f docker/models/preflight/qwen2.5-0.5b-instruct-gguf/Modelfile
 ```
 
-Expected: `True`.
+Expected: `success`.
 
-- [ ] **Step 4: Do not commit the model file**
+Use this step only if `ollama list` does not already show `preflight-qwen2.5:0.5b`.
 
-The GGUF model file should remain a local artifact.
-Do not add it to git.
+- [ ] **Step 3: Smoke test local generation**
+
+Run:
+
+```bash
+ollama run preflight-qwen2.5:0.5b "你是一个问数系统前置语义判断器。只返回JSON。用户输入：最近经营情况怎么样。返回："
+```
+
+Expected: the model returns JSON or near-JSON text.
+
+- [ ] **Step 4: Keep model artifacts out of git**
+
+The Ollama model store stays under `E:\ollama\models`.
+The source GGUF artifact under `docker/models/` is ignored by `.gitignore`.
+Do not commit model blobs.
 
 ---
 
@@ -819,7 +825,7 @@ def test_hybrid_uses_semantic_when_rule_default_allows():
 
 
 def test_default_preflight_decider_can_be_built_from_config():
-    with patch("app.runtime.query_preflight.LocalLlamaCppPreflightModel") as local_model, patch(
+    with patch("app.runtime.query_preflight.OllamaPreflightModel") as local_model, patch(
         "app.runtime.query_preflight._build_fallback_chat_model"
     ) as fallback_model:
         local_model.return_value = object()
@@ -844,32 +850,35 @@ Expected: FAIL because hybrid decider and default builder do not exist.
 Append to `app/runtime/query_preflight.py`:
 
 ```python
-from pathlib import Path
-
+import httpx
 from langchain.chat_models import init_chat_model
-from llama_cpp import Llama
 
 
-class LocalLlamaCppPreflightModel:
-    """Tiny local model wrapper that exposes the same async call shape as chat models."""
+class OllamaPreflightModel:
+    """Tiny local model wrapper backed by Ollama's local HTTP API."""
 
-    def __init__(self, *, model_path: str, context_size: int) -> None:
-        project_root = Path(__file__).parents[2]
-        resolved_path = project_root / model_path
-        self.model = Llama(
-            model_path=str(resolved_path),
-            n_ctx=context_size,
-            verbose=False,
-        )
+    def __init__(self, *, model_name: str, base_url: str) -> None:
+        self.model_name = model_name
+        self.base_url = base_url.rstrip("/")
 
     async def ainvoke(self, prompt: str):
-        output = self.model(
-            prompt,
-            max_tokens=256,
-            temperature=0,
-            stop=["\n\nUser query:"],
-        )
-        return output["choices"][0]["text"]
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.post(
+                f"{self.base_url}/api/generate",
+                json={
+                    "model": self.model_name,
+                    "prompt": prompt,
+                    "stream": False,
+                    "options": {
+                        "temperature": 0,
+                        "num_predict": 256,
+                        "num_ctx": 2048,
+                    },
+                },
+            )
+            response.raise_for_status()
+            payload = response.json()
+            return payload.get("response", "")
 
 
 class HybridQueryPreflightDecider:
@@ -912,9 +921,9 @@ def build_default_preflight_decider() -> QueryPreflightDecider:
         )
 
     semantic_decider = SemanticQueryPreflightDecider(
-        small_llm=LocalLlamaCppPreflightModel(
-            model_path=app_config.preflight.local_model_path,
-            context_size=app_config.preflight.local_context_size,
+        small_llm=OllamaPreflightModel(
+            model_name=app_config.preflight.local_model_name,
+            base_url=app_config.preflight.local_base_url,
         ),
         fallback_llm=_build_fallback_chat_model(app_config.preflight.fallback_model_name),
         confidence_threshold=app_config.preflight.confidence_threshold,

@@ -142,3 +142,117 @@ def test_semantic_decider_defaults_to_run_query_when_both_models_fail():
 
     assert decision["action"] == "run_query"
     assert decision["reason"] == "semantic_preflight_failed_default_allow"
+
+
+def test_hybrid_skips_semantic_when_rule_has_hard_decision():
+    from app.runtime.query_preflight import (
+        HybridQueryPreflightDecider,
+        QueryPreflightDecision,
+    )
+
+    class FixedAsyncDecider:
+        def __init__(self, decision):
+            self.decision = decision
+            self.calls = []
+
+        async def decide(self, query: str) -> QueryPreflightDecision:
+            self.calls.append(query)
+            return self.decision
+
+    rule_decider = FixedAsyncDecider(
+        {
+            "action": "direct_message",
+            "intent": "chitchat",
+            "confidence": 0.95,
+            "message": "你好",
+            "clarification_questions": [],
+            "missing_slots": [],
+            "normalized_query": "你好",
+            "reason": "chitchat",
+        }
+    )
+    semantic_decider = FixedAsyncDecider(
+        {
+            "action": "run_query",
+            "intent": "data_query",
+            "confidence": 0.8,
+            "message": None,
+            "clarification_questions": [],
+            "missing_slots": [],
+            "normalized_query": "你好",
+            "reason": "semantic",
+        }
+    )
+    hybrid = HybridQueryPreflightDecider(rule_decider=rule_decider, semantic_decider=semantic_decider)
+
+    decision = asyncio.run(hybrid.decide("你好"))
+
+    assert decision["reason"] == "chitchat"
+    assert rule_decider.calls == ["你好"]
+    assert semantic_decider.calls == []
+
+
+def test_hybrid_uses_semantic_when_rule_default_allows():
+    from app.runtime.query_preflight import (
+        HybridQueryPreflightDecider,
+        QueryPreflightDecision,
+    )
+
+    class FixedAsyncDecider:
+        def __init__(self, decision):
+            self.decision = decision
+            self.calls = []
+
+        async def decide(self, query: str) -> QueryPreflightDecision:
+            self.calls.append(query)
+            return self.decision
+
+    rule_decider = FixedAsyncDecider(
+        {
+            "action": "run_query",
+            "intent": "data_query",
+            "confidence": 0.6,
+            "message": None,
+            "clarification_questions": [],
+            "missing_slots": [],
+            "normalized_query": "最近经营情况怎么样",
+            "reason": "default_allow_semantic_check",
+        }
+    )
+    semantic_decider = FixedAsyncDecider(
+        {
+            "action": "ask_clarification",
+            "intent": "ambiguous_data_query",
+            "confidence": 0.82,
+            "message": "你想看哪个指标？",
+            "clarification_questions": ["你想看哪个指标？"],
+            "missing_slots": ["metric"],
+            "normalized_query": "最近经营情况怎么样",
+            "reason": "missing_metric",
+        }
+    )
+    hybrid = HybridQueryPreflightDecider(rule_decider=rule_decider, semantic_decider=semantic_decider)
+
+    decision = asyncio.run(hybrid.decide("最近经营情况怎么样"))
+
+    assert decision["action"] == "ask_clarification"
+    assert decision["reason"] == "missing_metric"
+    assert semantic_decider.calls == ["最近经营情况怎么样"]
+
+
+def test_default_preflight_decider_can_be_built_from_config():
+    from unittest.mock import patch
+
+    from app.runtime.query_preflight import (
+        HybridQueryPreflightDecider,
+        build_default_preflight_decider,
+    )
+
+    with patch("app.runtime.query_preflight.OllamaPreflightModel") as local_model, patch(
+        "app.runtime.query_preflight._build_fallback_chat_model"
+    ) as fallback_model:
+        local_model.return_value = object()
+        fallback_model.return_value = object()
+        decider = build_default_preflight_decider()
+
+    assert isinstance(decider, HybridQueryPreflightDecider)

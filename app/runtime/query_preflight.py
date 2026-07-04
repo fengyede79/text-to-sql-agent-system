@@ -198,3 +198,91 @@ class SemanticQueryPreflightDecider:
             return parse_preflight_decision(_extract_content(response), original_query=query)
         except Exception:
             return None
+
+
+class OllamaPreflightModel:
+    """Tiny local model wrapper backed by Ollama's local HTTP API."""
+
+    def __init__(self, *, model_name: str, base_url: str) -> None:
+        self.model_name = model_name
+        self.base_url = base_url.rstrip("/")
+
+    async def ainvoke(self, prompt: str):
+        import httpx
+
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.post(
+                f"{self.base_url}/api/generate",
+                json={
+                    "model": self.model_name,
+                    "prompt": prompt,
+                    "stream": False,
+                    "options": {
+                        "temperature": 0,
+                        "num_predict": 256,
+                        "num_ctx": 2048,
+                    },
+                },
+            )
+            response.raise_for_status()
+            payload = response.json()
+            return payload.get("response", "")
+
+
+class HybridQueryPreflightDecider:
+    """Runs rules first, then semantic routing only when rules default-allow."""
+
+    def __init__(
+        self,
+        *,
+        rule_decider: QueryPreflightDecider,
+        semantic_decider: QueryPreflightDecider | None,
+    ) -> None:
+        self.rule_decider = rule_decider
+        self.semantic_decider = semantic_decider
+
+    async def decide(self, query: str) -> QueryPreflightDecision:
+        rule_decision = await self.rule_decider.decide(query)
+        if rule_decision["reason"] != "default_allow_semantic_check":
+            return rule_decision
+        if self.semantic_decider is None:
+            return rule_decision
+        return await self.semantic_decider.decide(query)
+
+
+def _build_fallback_chat_model(model_name: str):
+    from langchain.chat_models import init_chat_model
+
+    from app.conf.app_config import app_config
+
+    return init_chat_model(
+        model=model_name,
+        model_provider="openai",
+        base_url=app_config.llm.base_url,
+        api_key=app_config.llm.api_key,
+        temperature=0,
+    )
+
+
+def build_default_preflight_decider() -> QueryPreflightDecider:
+    from app.conf.app_config import app_config
+
+    rule_decider = RuleBasedQueryPreflightDecider()
+    if not app_config.preflight.enable_semantic:
+        return HybridQueryPreflightDecider(
+            rule_decider=rule_decider,
+            semantic_decider=None,
+        )
+
+    semantic_decider = SemanticQueryPreflightDecider(
+        small_llm=OllamaPreflightModel(
+            model_name=app_config.preflight.local_model_name,
+            base_url=app_config.preflight.local_base_url,
+        ),
+        fallback_llm=_build_fallback_chat_model(app_config.preflight.fallback_model_name),
+        confidence_threshold=app_config.preflight.confidence_threshold,
+    )
+    return HybridQueryPreflightDecider(
+        rule_decider=rule_decider,
+        semantic_decider=semantic_decider,
+    )

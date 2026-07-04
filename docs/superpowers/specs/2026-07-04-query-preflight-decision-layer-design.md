@@ -109,12 +109,12 @@ The first implementation should remain conservative, but rules should not be the
 The intended strategy is:
 
 ```text
-rules -> small semantic model -> larger fallback model -> default run_query
+rules -> local small semantic model -> larger remote fallback model -> default run_query
 ```
 
 Rules handle only cheap and obvious cases.
-The small semantic model handles normal ambiguous business-language routing.
-The larger model is used only when the small model fails, returns invalid JSON, or has confidence below the configured threshold.
+The small semantic model runs locally and handles normal ambiguous business-language routing without a remote API call.
+The larger remote model is used only when the local small model fails, returns invalid JSON, or has confidence below the configured threshold.
 If both semantic attempts fail, the runtime should default to `run_query` so the stable workflow remains available.
 
 ## Proposed Module
@@ -256,7 +256,7 @@ Recommended rules:
 
 The rule layer should not become a brittle blocker for normal business questions.
 
-### Small Semantic Model
+### Local Small Semantic Model
 
 If rules do not produce a hard early-exit decision, the input should be routed to a lightweight semantic model.
 
@@ -272,9 +272,11 @@ The model should return strict JSON with:
 - reason
 
 The small model is the main semantic decision maker.
+It should be a local lightweight model artifact, such as a GGUF model loaded through a local inference runtime.
+It should not call the remote LLM API.
 It should decide whether a plausible business-language request is complete enough to run or should be clarified first.
 
-### Larger Fallback Model
+### Larger Remote Fallback Model
 
 The larger fallback model should be called only when:
 
@@ -402,8 +404,8 @@ Mitigation:
 - normal business questions still enter the graph as before
 - early-exit branches emit standard events
 - tests prove graph execution is skipped only for selected preflight actions
-- the small semantic model handles normal routing decisions
-- the larger semantic model is used only as fallback
+- the local small semantic model handles normal routing decisions without a remote API call
+- the larger remote semantic model is used only as fallback
 - complete preflight failure degrades to existing graph execution
 
 ## Recommended Next Step

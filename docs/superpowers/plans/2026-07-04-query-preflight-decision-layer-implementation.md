@@ -2,11 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add a conservative preflight decision layer before graph execution, using a cascading strategy: rules for obvious cases, a small model for normal semantic routing, a larger model only as fallback, and existing graph execution as the final safety fallback.
+**Goal:** Add a conservative preflight decision layer before graph execution, using a cascading strategy: rules for obvious cases, a local lightweight model for normal semantic routing, a remote larger model only as fallback, and existing graph execution as the final safety fallback.
 
-**Architecture:** Keep `/api/query`, `QueryService`, the event envelope, and the LangGraph graph unchanged. Add runtime-local preflight deciders in `app/runtime/query_preflight.py`: a rule decider, an LLM semantic decider, and a hybrid decider that runs `rules -> small model -> large model fallback -> default run_query`. `QueryRuntime.stream()` evaluates the hybrid decision before resolving the graph runner.
+**Architecture:** Keep `/api/query`, `QueryService`, the event envelope, and the LangGraph graph unchanged. Add runtime-local preflight deciders in `app/runtime/query_preflight.py`: a rule decider, a local GGUF semantic decider, a remote fallback decider, and a hybrid decider that runs `rules -> local small model -> remote large model fallback -> default run_query`. `QueryRuntime.stream()` evaluates the hybrid decision before resolving the graph runner.
 
-**Tech Stack:** Python 3.14, TypedDict, Protocol, LangChain `init_chat_model`, JSON parsing, pytest, existing SSE event envelope helpers
+**Tech Stack:** Python 3.14, TypedDict, Protocol, `llama-cpp-python` for the local small model, LangChain `init_chat_model` only for fallback, JSON parsing, pytest, existing SSE event envelope helpers
 
 ---
 
@@ -24,12 +24,14 @@ The policy is a degradation chain:
    - clearly vague short input -> ask_clarification
    - clearly non-data request -> direct_message
 
-2. Small semantic model
+2. Local small semantic model
    - decides normal ambiguous business-language cases
    - outputs strict JSON
+   - runs locally from a GGUF model file
+   - does not call a remote API
    - preferred path for most preflight decisions that rules cannot safely classify
 
-3. Large semantic fallback model
+3. Remote large semantic fallback model
    - called only when the small model fails parsing, errors, or returns confidence below threshold
    - prevents weak small-model decisions from becoming hard blockers
 
@@ -55,7 +57,7 @@ This keeps the first version agent-like without making the front door heavier th
 ### Create
 
 - `app/runtime/query_preflight.py`
-  - Owns preflight types, rule decider, semantic LLM decider, hybrid cascade decider, JSON parsing, model factory, and default decider builder.
+  - Owns preflight types, rule decider, local small-model decider, remote fallback decider, hybrid cascade decider, JSON parsing, model factory, and default decider builder.
 - `prompts/query_preflight_decision.prompt`
   - Strict JSON prompt for small and fallback semantic preflight models.
 - `tests/runtime/test_query_preflight.py`
@@ -64,9 +66,11 @@ This keeps the first version agent-like without making the front door heavier th
 ### Modify
 
 - `conf/app_config.yaml`
-  - Adds preflight model and threshold settings.
+  - Adds local preflight model path, fallback model, and threshold settings.
 - `app/conf/app_config.py`
   - Adds typed `PreflightConfig`.
+- `pyproject.toml`
+  - Adds `llama-cpp-python` for local GGUF inference.
 - `app/runtime/query_runtime.py`
   - Accepts an optional preflight decider, evaluates it before graph runner resolution, emits early-exit result events, and logs preflight decisions.
 - `app/runtime/__init__.py`
@@ -89,6 +93,7 @@ This keeps the first version agent-like without making the front door heavier th
 **Files:**
 - Modify: `conf/app_config.yaml`
 - Modify: `app/conf/app_config.py`
+- Modify: `pyproject.toml`
 - Create: `tests/runtime/test_query_preflight.py`
 
 - [ ] **Step 1: Write the failing config test**
@@ -101,9 +106,12 @@ from app.conf.app_config import app_config
 
 def test_app_config_exposes_preflight_model_settings():
     assert app_config.preflight.enable_semantic is True
-    assert app_config.preflight.small_model_name == "qwen-turbo"
+    assert app_config.preflight.local_model_path.endswith(
+        "docker/models/preflight/qwen2.5-0.5b-instruct-gguf/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+    )
     assert app_config.preflight.fallback_model_name == "qwen-plus"
     assert app_config.preflight.confidence_threshold == 0.75
+    assert app_config.preflight.local_context_size == 2048
 ```
 
 - [ ] **Step 2: Run the config test to verify it fails**
@@ -126,7 +134,8 @@ class PreflightConfig:
     """Preflight semantic routing configuration."""
 
     enable_semantic: bool
-    small_model_name: str
+    local_model_path: str
+    local_context_size: int
     fallback_model_name: str
     confidence_threshold: float
 ```
@@ -153,12 +162,20 @@ In `conf/app_config.yaml`, add:
 ```yaml
 preflight:
   enable_semantic: true
-  small_model_name: qwen-turbo
+  local_model_path: docker/models/preflight/qwen2.5-0.5b-instruct-gguf/qwen2.5-0.5b-instruct-q4_k_m.gguf
+  local_context_size: 2048
   fallback_model_name: qwen-plus
   confidence_threshold: 0.75
 ```
 
-The preflight models reuse `llm.api_key` and `llm.base_url`.
+The local preflight model does not use `llm.api_key` or `llm.base_url`.
+Only the fallback model reuses the existing remote LLM configuration.
+
+In `pyproject.toml`, add:
+
+```toml
+"llama-cpp-python>=0.3.0",
+```
 
 - [ ] **Step 4: Run the config test**
 
@@ -173,13 +190,57 @@ Expected: PASS.
 - [ ] **Step 5: Commit config**
 
 ```bash
-git add conf/app_config.yaml app/conf/app_config.py tests/runtime/test_query_preflight.py
+git add conf/app_config.yaml app/conf/app_config.py pyproject.toml tests/runtime/test_query_preflight.py
 git commit -m "feat: add preflight model config"
 ```
 
 ---
 
-## Task 2: Add Rule Decider And Strict Semantic Prompt
+## Task 2: Prepare The Local Small Preflight Model
+
+**Files:**
+- Create: `docker/models/preflight/qwen2.5-0.5b-instruct-gguf/qwen2.5-0.5b-instruct-q4_k_m.gguf`
+
+- [ ] **Step 1: Check whether the local model already exists**
+
+Run:
+
+```bash
+Test-Path docker/models/preflight/qwen2.5-0.5b-instruct-gguf/qwen2.5-0.5b-instruct-q4_k_m.gguf
+```
+
+Expected: `False` on a fresh checkout unless the model has already been downloaded manually.
+
+- [ ] **Step 2: Download the GGUF small model**
+
+Run:
+
+```bash
+uv run hf download Qwen/Qwen2.5-0.5B-Instruct-GGUF qwen2.5-0.5b-instruct-q4_k_m.gguf --local-dir docker/models/preflight/qwen2.5-0.5b-instruct-gguf
+```
+
+Expected: the command downloads the GGUF file into `docker/models/preflight/qwen2.5-0.5b-instruct-gguf/`.
+
+If this command fails with a Hugging Face metadata or network error, retry after upgrading `huggingface-hub` or download the same file manually from the Hugging Face model page and place it at the configured path.
+
+- [ ] **Step 3: Verify the model file exists**
+
+Run:
+
+```bash
+Test-Path docker/models/preflight/qwen2.5-0.5b-instruct-gguf/qwen2.5-0.5b-instruct-q4_k_m.gguf
+```
+
+Expected: `True`.
+
+- [ ] **Step 4: Do not commit the model file**
+
+The GGUF model file should remain a local artifact.
+Do not add it to git.
+
+---
+
+## Task 3: Add Rule Decider And Strict Semantic Prompt
 
 **Files:**
 - Create: `app/runtime/query_preflight.py`
@@ -403,7 +464,7 @@ git commit -m "feat: add query preflight rule layer"
 
 ---
 
-## Task 3: Add Semantic Decider With Small-Model And Large-Model Fallback
+## Task 4: Add Semantic Decider With Local Small-Model And Remote Large-Model Fallback
 
 **Files:**
 - Modify: `app/runtime/query_preflight.py`
@@ -659,7 +720,7 @@ git commit -m "feat: add semantic query preflight decider"
 
 ---
 
-## Task 4: Add Hybrid Cascade And Default Model Factory
+## Task 5: Add Hybrid Cascade And Default Model Factory
 
 **Files:**
 - Modify: `app/runtime/query_preflight.py`
@@ -670,6 +731,8 @@ git commit -m "feat: add semantic query preflight decider"
 Append to `tests/runtime/test_query_preflight.py`:
 
 ```python
+from unittest.mock import patch
+
 from app.runtime.query_preflight import (
     HybridQueryPreflightDecider,
     QueryPreflightDecision,
@@ -756,7 +819,12 @@ def test_hybrid_uses_semantic_when_rule_default_allows():
 
 
 def test_default_preflight_decider_can_be_built_from_config():
-    decider = build_default_preflight_decider()
+    with patch("app.runtime.query_preflight.LocalLlamaCppPreflightModel") as local_model, patch(
+        "app.runtime.query_preflight._build_fallback_chat_model"
+    ) as fallback_model:
+        local_model.return_value = object()
+        fallback_model.return_value = object()
+        decider = build_default_preflight_decider()
 
     assert isinstance(decider, HybridQueryPreflightDecider)
 ```
@@ -776,7 +844,32 @@ Expected: FAIL because hybrid decider and default builder do not exist.
 Append to `app/runtime/query_preflight.py`:
 
 ```python
+from pathlib import Path
+
 from langchain.chat_models import init_chat_model
+from llama_cpp import Llama
+
+
+class LocalLlamaCppPreflightModel:
+    """Tiny local model wrapper that exposes the same async call shape as chat models."""
+
+    def __init__(self, *, model_path: str, context_size: int) -> None:
+        project_root = Path(__file__).parents[2]
+        resolved_path = project_root / model_path
+        self.model = Llama(
+            model_path=str(resolved_path),
+            n_ctx=context_size,
+            verbose=False,
+        )
+
+    async def ainvoke(self, prompt: str):
+        output = self.model(
+            prompt,
+            max_tokens=256,
+            temperature=0,
+            stop=["\n\nUser query:"],
+        )
+        return output["choices"][0]["text"]
 
 
 class HybridQueryPreflightDecider:
@@ -800,7 +893,7 @@ class HybridQueryPreflightDecider:
         return await self.semantic_decider.decide(query)
 
 
-def _build_chat_model(model_name: str):
+def _build_fallback_chat_model(model_name: str):
     return init_chat_model(
         model=model_name,
         model_provider="openai",
@@ -819,8 +912,11 @@ def build_default_preflight_decider() -> QueryPreflightDecider:
         )
 
     semantic_decider = SemanticQueryPreflightDecider(
-        small_llm=_build_chat_model(app_config.preflight.small_model_name),
-        fallback_llm=_build_chat_model(app_config.preflight.fallback_model_name),
+        small_llm=LocalLlamaCppPreflightModel(
+            model_path=app_config.preflight.local_model_path,
+            context_size=app_config.preflight.local_context_size,
+        ),
+        fallback_llm=_build_fallback_chat_model(app_config.preflight.fallback_model_name),
         confidence_threshold=app_config.preflight.confidence_threshold,
     )
     return HybridQueryPreflightDecider(
@@ -848,7 +944,7 @@ git commit -m "feat: add hybrid query preflight cascade"
 
 ---
 
-## Task 5: Inject Hybrid Preflight Into QueryRuntime
+## Task 6: Inject Hybrid Preflight Into QueryRuntime
 
 **Files:**
 - Modify: `app/runtime/query_runtime.py`
@@ -979,7 +1075,7 @@ git commit -m "feat: inject hybrid query preflight into runtime"
 
 ---
 
-## Task 6: Add Runtime Early Exit Events
+## Task 7: Add Runtime Early Exit Events
 
 **Files:**
 - Modify: `app/runtime/query_runtime.py`
@@ -1172,7 +1268,7 @@ git commit -m "feat: add query preflight early exits"
 
 ---
 
-## Task 7: Export Types And Verify Guardrails
+## Task 8: Export Types And Verify Guardrails
 
 **Files:**
 - Modify: `app/runtime/__init__.py`

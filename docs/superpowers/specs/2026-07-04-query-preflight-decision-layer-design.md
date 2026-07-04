@@ -84,7 +84,7 @@ This phase will not:
 - add multi-turn memory
 - build a full intent taxonomy
 - introduce chart generation or visualization actions
-- add a production LLM classifier
+- make the large model the default preflight path
 - change the frontend event protocol
 - change `/api/query` request or response transport
 - block uncertain queries aggressively
@@ -93,7 +93,7 @@ The goal is a gentle preflight layer, not a full conversational orchestration sy
 
 ## Design Summary
 
-Introduce a small decider interface and one rule-based implementation.
+Introduce a small decider interface with a cascading implementation.
 
 The runtime flow becomes:
 
@@ -105,8 +105,17 @@ QueryRuntime.stream(query)
 -> if action == "direct_message": emit result event, then completed event
 ```
 
-The first implementation should be conservative and deterministic.
-It should only intercept obvious cases.
+The first implementation should remain conservative, but rules should not be the whole strategy.
+The intended strategy is:
+
+```text
+rules -> small semantic model -> larger fallback model -> default run_query
+```
+
+Rules handle only cheap and obvious cases.
+The small semantic model handles normal ambiguous business-language routing.
+The larger model is used only when the small model fails, returns invalid JSON, or has confidence below the configured threshold.
+If both semantic attempts fail, the runtime should default to `run_query` so the stable workflow remains available.
 
 ## Proposed Module
 
@@ -123,6 +132,9 @@ This module should contain:
 - `QueryPreflightDecision`
 - `QueryPreflightDecider`
 - `RuleBasedQueryPreflightDecider`
+- `SemanticQueryPreflightDecider`
+- `HybridQueryPreflightDecider`
+- `build_default_preflight_decider`
 
 The type shape should be small and explicit.
 
@@ -149,19 +161,20 @@ class QueryPreflightDecision(TypedDict):
     reason: str
 ```
 
-The runtime only needs to depend on the interface behavior, not on the specific rule implementation.
+The runtime only needs to depend on the interface behavior, not on the specific cascade implementation.
 
 ## Runtime Integration
 
 `QueryRuntime.__init__` should accept an optional `preflight_decider`.
 
-If none is provided, the runtime should create a default `RuleBasedQueryPreflightDecider`.
+If none is provided, the runtime should create a default `HybridQueryPreflightDecider`.
 
 This keeps tests and future implementations simple:
 
 - tests can inject a fake decider
-- future phases can inject an LLM-backed decider
-- current construction helpers only need a small, backward-compatible default
+- tests can bypass model calls with fake deciders
+- future phases can replace the semantic classifier without changing runtime control flow
+- current construction helpers can centralize model selection and fallback thresholds
 
 The runtime should evaluate preflight before resolving the default graph runner.
 This matters because clarification and direct-message branches should not import or initialize the graph unnecessarily.
@@ -223,9 +236,13 @@ Representative payload:
 }
 ```
 
-## First-Version Rule Policy
+## First-Version Cascade Policy
 
-The first rule-based decider should intercept only obvious cases.
+The first version should use a cascade, not a rules-only strategy.
+
+### Rule Layer
+
+The rule-based decider should intercept only obvious cases.
 
 Recommended rules:
 
@@ -233,10 +250,43 @@ Recommended rules:
 - common greeting, thanks, or farewell -> `direct_message`
 - very short vague requests such as "take a look", "analyze it", or "check it" -> `ask_clarification`
 - clearly out-of-domain non-data requests -> `direct_message`
-- everything else -> `run_query`
+- everything else -> `run_query` with a reason that indicates semantic checking should continue
 
-The policy should intentionally bias toward `run_query`.
-The preflight layer should not become a brittle blocker for normal business questions.
+The rule layer should not become a brittle blocker for normal business questions.
+
+### Small Semantic Model
+
+If rules do not produce a hard early-exit decision, the input should be routed to a lightweight semantic model.
+
+The model should return strict JSON with:
+
+- action
+- intent
+- confidence
+- message
+- clarification questions
+- missing slots
+- normalized query
+- reason
+
+The small model is the main semantic decision maker.
+It should decide whether a plausible business-language request is complete enough to run or should be clarified first.
+
+### Larger Fallback Model
+
+The larger fallback model should be called only when:
+
+- the small model call fails
+- the small model output cannot be parsed as valid JSON
+- the small model confidence is below the configured threshold
+
+The larger model is not the default path.
+It exists to prevent weak small-model decisions from becoming hard blockers.
+
+### Operational Fallback
+
+If semantic classification fails end-to-end, the system should default to `run_query`.
+This protects the existing query workflow from preflight outages.
 
 ## Event Protocol
 
@@ -290,9 +340,12 @@ Decider tests should verify:
 - vague short input returns clarification
 - a normal business question returns `run_query`
 - unsupported non-data text returns direct message where rules clearly identify it
+- rule default-allow inputs are passed to the semantic decider
+- low-confidence or invalid small-model output falls back to the larger model
+- complete semantic failure defaults to `run_query`
 
 The first version should avoid over-testing natural-language nuance.
-The rules are intentionally simple and should remain easy to revise.
+Tests should focus on cascade behavior, JSON parsing, confidence thresholds, and safe defaults.
 
 ## Risks And Trade-Offs
 
@@ -312,8 +365,10 @@ Trying to solve full intent classification immediately would make the entry laye
 
 Mitigation:
 
-- start with a deterministic rule decider
-- keep the interface ready for future LLM-backed classification
+- keep rules limited to hard cases
+- require strict JSON from semantic models
+- call the larger model only on small-model failure or low confidence
+- default to `run_query` if semantic classification fails end-to-end
 - do not change the graph while proving the boundary
 
 ### Risk: Frontend Rendering Ambiguity
@@ -345,7 +400,9 @@ Mitigation:
 - normal business questions still enter the graph as before
 - early-exit branches emit standard events
 - tests prove graph execution is skipped only for selected preflight actions
-- the implementation remains ready for a future LLM-backed decider without requiring it now
+- the small semantic model handles normal routing decisions
+- the larger semantic model is used only as fallback
+- complete preflight failure degrades to existing graph execution
 
 ## Recommended Next Step
 

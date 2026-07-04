@@ -2,11 +2,51 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add a conservative preflight decision layer before graph execution so obvious vague, conversational, or unsupported inputs can receive polite non-graph responses while normal data queries continue through the existing workflow unchanged.
+**Goal:** Add a conservative preflight decision layer before graph execution, using a cascading strategy: rules for obvious cases, a small model for normal semantic routing, a larger model only as fallback, and existing graph execution as the final safety fallback.
 
-**Architecture:** Keep `/api/query`, `QueryService`, the event envelope, and the LangGraph graph unchanged. Add a small runtime-local decider interface in `app/runtime/query_preflight.py`, inject it into `QueryRuntime`, and let `QueryRuntime.stream()` either run the current graph or emit a `result` plus `completed` event for preflight early exits.
+**Architecture:** Keep `/api/query`, `QueryService`, the event envelope, and the LangGraph graph unchanged. Add runtime-local preflight deciders in `app/runtime/query_preflight.py`: a rule decider, an LLM semantic decider, and a hybrid decider that runs `rules -> small model -> large model fallback -> default run_query`. `QueryRuntime.stream()` evaluates the hybrid decision before resolving the graph runner.
 
-**Tech Stack:** Python 3.14, TypedDict, Protocol, pytest, existing SSE event envelope helpers
+**Tech Stack:** Python 3.14, TypedDict, Protocol, LangChain `init_chat_model`, JSON parsing, pytest, existing SSE event envelope helpers
+
+---
+
+## Strategy
+
+The preflight strategy is not "rules are the whole policy."
+
+The policy is a degradation chain:
+
+```text
+1. Rule layer
+   - handles only obvious cheap cases
+   - empty input -> ask_clarification
+   - greeting / thanks / goodbye -> direct_message
+   - clearly vague short input -> ask_clarification
+   - clearly non-data request -> direct_message
+
+2. Small semantic model
+   - decides normal ambiguous business-language cases
+   - outputs strict JSON
+   - preferred path for most preflight decisions that rules cannot safely classify
+
+3. Large semantic fallback model
+   - called only when the small model fails parsing, errors, or returns confidence below threshold
+   - prevents weak small-model decisions from becoming hard blockers
+
+4. Operational fallback
+   - if semantic classification fails end-to-end, default to run_query
+   - this protects the existing stable workflow from preflight outages
+```
+
+The entry rule is:
+
+```text
+Only clear rule hits may skip semantic classification.
+Everything else goes to semantic classification.
+If semantic classification is unavailable, default to run_query.
+```
+
+This keeps the first version agent-like without making the front door heavier than the core query workflow.
 
 ---
 
@@ -15,18 +55,24 @@
 ### Create
 
 - `app/runtime/query_preflight.py`
-  - Owns preflight action and intent types, the decision payload, the decider protocol, and the first deterministic rule-based decider.
+  - Owns preflight types, rule decider, semantic LLM decider, hybrid cascade decider, JSON parsing, model factory, and default decider builder.
+- `prompts/query_preflight_decision.prompt`
+  - Strict JSON prompt for small and fallback semantic preflight models.
 - `tests/runtime/test_query_preflight.py`
-  - Locks the rule policy for empty, greeting, vague, unsupported, and normal business inputs.
+  - Locks rule decisions, semantic parsing, fallback behavior, and hybrid cascade order.
 
 ### Modify
 
+- `conf/app_config.yaml`
+  - Adds preflight model and threshold settings.
+- `app/conf/app_config.py`
+  - Adds typed `PreflightConfig`.
 - `app/runtime/query_runtime.py`
-  - Accepts an optional preflight decider, evaluates it before resolving the graph runner, emits early-exit result events, and logs the preflight decision.
+  - Accepts an optional preflight decider, evaluates it before graph runner resolution, emits early-exit result events, and logs preflight decisions.
 - `app/runtime/__init__.py`
-  - Exposes the preflight types lazily only if needed by tests or callers.
+  - Exposes preflight types lazily for tests and callers.
 - `tests/runtime/test_query_runtime.py`
-  - Adds injected-decider runtime tests for `run_query`, `ask_clarification`, and `direct_message` behavior.
+  - Adds injected-decider runtime tests for pass-through and early-exit behavior.
 
 ### Do Not Modify
 
@@ -36,89 +82,203 @@
 - `app/events/query_events.py`
 - frontend event protocol files
 
-The point of this phase is to protect the stable graph and transport boundary.
-
 ---
 
-## Task 1: Add The Preflight Decision Contract And Rule Policy
+## Task 1: Add Preflight Config
 
 **Files:**
+- Modify: `conf/app_config.yaml`
+- Modify: `app/conf/app_config.py`
 - Create: `tests/runtime/test_query_preflight.py`
-- Create: `app/runtime/query_preflight.py`
 
-- [ ] **Step 1: Write the failing preflight policy tests**
+- [ ] **Step 1: Write the failing config test**
 
 Create `tests/runtime/test_query_preflight.py` with:
 
 ```python
-from app.runtime.query_preflight import RuleBasedQueryPreflightDecider
+from app.conf.app_config import app_config
 
 
-def test_preflight_asks_clarification_for_empty_input():
-    decision = RuleBasedQueryPreflightDecider().decide("   ")
-
-    assert decision["action"] == "ask_clarification"
-    assert decision["intent"] == "ambiguous_data_query"
-    assert decision["reason"] == "empty_query"
-    assert decision["message"] is not None
-    assert decision["clarification_questions"]
-
-
-def test_preflight_direct_message_for_greeting():
-    decision = RuleBasedQueryPreflightDecider().decide("你好")
-
-    assert decision["action"] == "direct_message"
-    assert decision["intent"] == "chitchat"
-    assert decision["reason"] == "chitchat"
-    assert "经营数据查询" in (decision["message"] or "")
-    assert decision["clarification_questions"] == []
-
-
-def test_preflight_asks_clarification_for_short_vague_query():
-    decision = RuleBasedQueryPreflightDecider().decide("看一下")
-
-    assert decision["action"] == "ask_clarification"
-    assert decision["intent"] == "ambiguous_data_query"
-    assert decision["reason"] == "query_too_short_or_underspecified"
-    assert "指标" in (decision["message"] or "")
-
-
-def test_preflight_direct_message_for_clear_non_data_request():
-    decision = RuleBasedQueryPreflightDecider().decide("帮我写一首诗")
-
-    assert decision["action"] == "direct_message"
-    assert decision["intent"] == "unsupported"
-    assert decision["reason"] == "non_data_query"
-
-
-def test_preflight_runs_normal_business_query():
-    decision = RuleBasedQueryPreflightDecider().decide("最近7天各门店销售额是多少")
-
-    assert decision["action"] == "run_query"
-    assert decision["intent"] == "data_query"
-    assert decision["message"] is None
-    assert decision["clarification_questions"] == []
-    assert decision["normalized_query"] == "最近7天各门店销售额是多少"
+def test_app_config_exposes_preflight_model_settings():
+    assert app_config.preflight.enable_semantic is True
+    assert app_config.preflight.small_model_name == "qwen-turbo"
+    assert app_config.preflight.fallback_model_name == "qwen-plus"
+    assert app_config.preflight.confidence_threshold == 0.75
 ```
 
-- [ ] **Step 2: Run the preflight policy tests to verify they fail**
+- [ ] **Step 2: Run the config test to verify it fails**
 
 Run:
 
 ```bash
-uv run pytest tests/runtime/test_query_preflight.py -q
+uv run pytest tests/runtime/test_query_preflight.py::test_app_config_exposes_preflight_model_settings -q
 ```
 
-Expected: FAIL with `ModuleNotFoundError: No module named 'app.runtime.query_preflight'`.
+Expected: FAIL because `AppConfig` has no `preflight` field.
 
-- [ ] **Step 3: Implement the preflight module**
+- [ ] **Step 3: Add typed preflight config**
 
-Create `app/runtime/query_preflight.py` with:
+In `app/conf/app_config.py`, add:
+
+```python
+@dataclass
+class PreflightConfig:
+    """Preflight semantic routing configuration."""
+
+    enable_semantic: bool
+    small_model_name: str
+    fallback_model_name: str
+    confidence_threshold: float
+```
+
+Then extend `AppConfig`:
+
+```python
+@dataclass
+class AppConfig:
+    """项目级总配置入口"""
+
+    logging: LoggingConfig
+    db_meta: DBConfig
+    db_dw: DBConfig
+    qdrant: QdrantConfig
+    embedding: EmbeddingConfig
+    es: ESConfig
+    llm: LLMConfig
+    preflight: PreflightConfig
+```
+
+In `conf/app_config.yaml`, add:
+
+```yaml
+preflight:
+  enable_semantic: true
+  small_model_name: qwen-turbo
+  fallback_model_name: qwen-plus
+  confidence_threshold: 0.75
+```
+
+The preflight models reuse `llm.api_key` and `llm.base_url`.
+
+- [ ] **Step 4: Run the config test**
+
+Run:
+
+```bash
+uv run pytest tests/runtime/test_query_preflight.py::test_app_config_exposes_preflight_model_settings -q
+```
+
+Expected: PASS.
+
+- [ ] **Step 5: Commit config**
+
+```bash
+git add conf/app_config.yaml app/conf/app_config.py tests/runtime/test_query_preflight.py
+git commit -m "feat: add preflight model config"
+```
+
+---
+
+## Task 2: Add Rule Decider And Strict Semantic Prompt
+
+**Files:**
+- Create: `app/runtime/query_preflight.py`
+- Create: `prompts/query_preflight_decision.prompt`
+- Modify: `tests/runtime/test_query_preflight.py`
+
+- [ ] **Step 1: Write failing rule and prompt tests**
+
+Append to `tests/runtime/test_query_preflight.py`:
+
+```python
+import asyncio
+from pathlib import Path
+
+from app.runtime.query_preflight import RuleBasedQueryPreflightDecider
+
+
+def test_rule_decider_handles_only_clear_hard_cases():
+    decider = RuleBasedQueryPreflightDecider()
+
+    assert asyncio.run(decider.decide("   "))["action"] == "ask_clarification"
+    assert asyncio.run(decider.decide("你好"))["action"] == "direct_message"
+    assert asyncio.run(decider.decide("看一下"))["action"] == "ask_clarification"
+    assert asyncio.run(decider.decide("帮我写一首诗"))["action"] == "direct_message"
+
+    default_decision = asyncio.run(decider.decide("最近感觉销售不太好，帮我看看哪里有问题"))
+    assert default_decision["action"] == "run_query"
+    assert default_decision["reason"] == "default_allow_semantic_check"
+
+
+def test_preflight_prompt_requires_strict_json():
+    prompt = Path("prompts/query_preflight_decision.prompt").read_text(encoding="utf-8")
+
+    assert "Return strict JSON only" in prompt
+    assert "run_query" in prompt
+    assert "ask_clarification" in prompt
+    assert "direct_message" in prompt
+```
+
+- [ ] **Step 2: Run the tests to verify they fail**
+
+Run:
+
+```bash
+uv run pytest tests/runtime/test_query_preflight.py::test_rule_decider_handles_only_clear_hard_cases tests/runtime/test_query_preflight.py::test_preflight_prompt_requires_strict_json -q
+```
+
+Expected: FAIL because the module and prompt do not exist.
+
+- [ ] **Step 3: Implement rule decider and prompt**
+
+Create `prompts/query_preflight_decision.prompt`:
+
+```text
+You are a preflight router for a business data query agent.
+
+Return strict JSON only. Do not wrap the JSON in markdown.
+
+Choose one action:
+- run_query: the user appears to ask a business/data question that can enter the Text2SQL workflow.
+- ask_clarification: the user likely wants data analysis, but the request is missing key information.
+- direct_message: the user is chatting, asking for unsupported work, or not asking a data question.
+
+Use these intents:
+- data_query
+- ambiguous_data_query
+- guidance
+- unsupported
+- chitchat
+
+The JSON schema is:
+{
+  "action": "run_query | ask_clarification | direct_message",
+  "intent": "data_query | ambiguous_data_query | guidance | unsupported | chitchat",
+  "confidence": 0.0,
+  "message": null,
+  "clarification_questions": [],
+  "missing_slots": [],
+  "normalized_query": "",
+  "reason": ""
+}
+
+If action is ask_clarification, include a concise Chinese message and 1-3 Chinese clarification questions.
+If action is direct_message, include a concise Chinese message that redirects the user toward business data queries.
+If action is run_query, message must be null and clarification_questions must be [].
+
+Prefer ask_clarification over run_query when the request lacks a metric, subject, time range, or analysis dimension.
+Prefer run_query when the request is a plausible business data question even if it is not perfectly specified.
+
+User query:
+{query}
+```
+
+Create `app/runtime/query_preflight.py` with the type contract and rule decider:
 
 ```python
 from __future__ import annotations
 
-from typing import Literal, Protocol, TypedDict
+from typing import Any, Literal, Protocol, TypedDict
 
 
 QueryPreflightAction = Literal["run_query", "ask_clarification", "direct_message"]
@@ -137,169 +297,525 @@ class QueryPreflightDecision(TypedDict):
     confidence: float
     message: str | None
     clarification_questions: list[str]
+    missing_slots: list[str]
     normalized_query: str
     reason: str
 
 
 class QueryPreflightDecider(Protocol):
-    def decide(self, query: str) -> QueryPreflightDecision: ...
+    async def decide(self, query: str) -> QueryPreflightDecision: ...
+
+
+def build_run_query_decision(*, normalized_query: str, reason: str) -> QueryPreflightDecision:
+    return QueryPreflightDecision(
+        action="run_query",
+        intent="data_query",
+        confidence=0.6,
+        message=None,
+        clarification_questions=[],
+        missing_slots=[],
+        normalized_query=normalized_query,
+        reason=reason,
+    )
 
 
 class RuleBasedQueryPreflightDecider:
-    """Conservative front-door policy for obvious non-graph cases."""
+    """Cheap hard-case filter before semantic routing."""
 
-    _GREETINGS = {
-        "hi",
-        "hello",
-        "hey",
-        "你好",
-        "您好",
-        "早上好",
-        "下午好",
-        "晚上好",
-        "谢谢",
-        "谢了",
-        "thanks",
-        "thank you",
-        "拜拜",
-        "再见",
-    }
-    _VAGUE_QUERIES = {
-        "看一下",
-        "查一下",
-        "分析一下",
-        "帮我看看",
-        "看看",
-        "查查",
-        "分析",
-        "take a look",
-        "check it",
-        "analyze it",
-    }
-    _NON_DATA_MARKERS = {
-        "写一首诗",
-        "讲个笑话",
-        "写代码",
-        "生成图片",
-        "翻译",
-        "天气",
-        "新闻",
-        "poem",
-        "joke",
-        "weather",
-        "translate",
-    }
+    _GREETINGS = {"hi", "hello", "hey", "你好", "您好", "谢谢", "谢了", "thanks", "thank you", "再见"}
+    _VAGUE_QUERIES = {"看一下", "查一下", "分析一下", "帮我看看", "看看", "查查"}
+    _NON_DATA_MARKERS = {"写一首诗", "讲个笑话", "写代码", "生成图片", "天气", "新闻", "poem", "joke", "weather"}
 
-    def decide(self, query: str) -> QueryPreflightDecision:
+    async def decide(self, query: str) -> QueryPreflightDecision:
         normalized_query = " ".join(query.strip().split())
         lowered = normalized_query.lower()
 
         if not normalized_query:
-            return self._clarification(
+            return QueryPreflightDecision(
+                action="ask_clarification",
+                intent="ambiguous_data_query",
+                confidence=1.0,
+                message="可以的。请先输入你想查询的经营数据问题。",
+                clarification_questions=["你想看哪个指标或业务问题？"],
+                missing_slots=["query"],
                 normalized_query=normalized_query,
                 reason="empty_query",
-                confidence=1.0,
             )
 
         if lowered in self._GREETINGS:
-            return self._direct_message(
-                normalized_query=normalized_query,
+            return QueryPreflightDecision(
+                action="direct_message",
                 intent="chitchat",
-                reason="chitchat",
                 confidence=0.95,
+                message="你好，我可以帮你做经营数据查询。你可以问：最近7天各门店销售额是多少？",
+                clarification_questions=[],
+                missing_slots=[],
+                normalized_query=normalized_query,
+                reason="chitchat",
             )
 
         if lowered in self._VAGUE_QUERIES:
-            return self._clarification(
+            return QueryPreflightDecision(
+                action="ask_clarification",
+                intent="ambiguous_data_query",
+                confidence=0.9,
+                message="可以的。为了查得更准一点，请补充你想看的指标、时间范围和分析维度。",
+                clarification_questions=["想看哪个指标？", "时间范围是什么？", "需要按哪个维度查看？"],
+                missing_slots=["metric", "time_range", "dimension"],
                 normalized_query=normalized_query,
                 reason="query_too_short_or_underspecified",
-                confidence=0.9,
             )
 
         if any(marker in lowered for marker in self._NON_DATA_MARKERS):
-            return self._direct_message(
-                normalized_query=normalized_query,
+            return QueryPreflightDecision(
+                action="direct_message",
                 intent="unsupported",
-                reason="non_data_query",
                 confidence=0.85,
+                message="我主要可以帮你做经营数据查询。你可以问：最近7天各门店销售额是多少？",
+                clarification_questions=[],
+                missing_slots=[],
+                normalized_query=normalized_query,
+                reason="non_data_query",
             )
 
-        return QueryPreflightDecision(
-            action="run_query",
-            intent="data_query",
-            confidence=0.6,
-            message=None,
-            clarification_questions=[],
+        return build_run_query_decision(
             normalized_query=normalized_query,
-            reason="default_allow",
-        )
-
-    @staticmethod
-    def _clarification(
-        *,
-        normalized_query: str,
-        reason: str,
-        confidence: float,
-    ) -> QueryPreflightDecision:
-        return QueryPreflightDecision(
-            action="ask_clarification",
-            intent="ambiguous_data_query",
-            confidence=confidence,
-            message="可以的。为了查得更准一点，请补充你想看的指标、时间范围和分析维度。",
-            clarification_questions=[
-                "想看哪个指标？",
-                "时间范围是什么？",
-                "需要按哪个维度查看？",
-            ],
-            normalized_query=normalized_query,
-            reason=reason,
-        )
-
-    @staticmethod
-    def _direct_message(
-        *,
-        normalized_query: str,
-        intent: Literal["unsupported", "chitchat"],
-        reason: str,
-        confidence: float,
-    ) -> QueryPreflightDecision:
-        return QueryPreflightDecision(
-            action="direct_message",
-            intent=intent,
-            confidence=confidence,
-            message="我主要可以帮你做经营数据查询。你可以问：最近7天各门店销售额是多少？",
-            clarification_questions=[],
-            normalized_query=normalized_query,
-            reason=reason,
+            reason="default_allow_semantic_check",
         )
 ```
 
-- [ ] **Step 4: Run the preflight policy tests**
+- [ ] **Step 4: Run the tests**
 
 Run:
 
 ```bash
-uv run pytest tests/runtime/test_query_preflight.py -q
+uv run pytest tests/runtime/test_query_preflight.py::test_rule_decider_handles_only_clear_hard_cases tests/runtime/test_query_preflight.py::test_preflight_prompt_requires_strict_json -q
 ```
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit the preflight policy contract**
+- [ ] **Step 5: Commit rule layer and prompt**
 
 ```bash
-git add app/runtime/query_preflight.py tests/runtime/test_query_preflight.py
-git commit -m "feat: add query preflight policy"
+git add app/runtime/query_preflight.py prompts/query_preflight_decision.prompt tests/runtime/test_query_preflight.py
+git commit -m "feat: add query preflight rule layer"
 ```
 
 ---
 
-## Task 2: Inject Preflight Into QueryRuntime Without Changing Graph Behavior
+## Task 3: Add Semantic Decider With Small-Model And Large-Model Fallback
+
+**Files:**
+- Modify: `app/runtime/query_preflight.py`
+- Modify: `tests/runtime/test_query_preflight.py`
+
+- [ ] **Step 1: Write failing semantic decider tests**
+
+Append to `tests/runtime/test_query_preflight.py`:
+
+```python
+import asyncio
+import json
+from dataclasses import dataclass
+
+from app.runtime.query_preflight import SemanticQueryPreflightDecider
+
+
+@dataclass
+class FakeLLMResponse:
+    content: str
+
+
+class FakeAsyncLLM:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    async def ainvoke(self, prompt: str):
+        self.calls.append(prompt)
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return FakeLLMResponse(content=response)
+
+
+def _decision_json(**overrides):
+    payload = {
+        "action": "ask_clarification",
+        "intent": "ambiguous_data_query",
+        "confidence": 0.84,
+        "message": "你想看哪个指标？",
+        "clarification_questions": ["你想看哪个指标？"],
+        "missing_slots": ["metric"],
+        "normalized_query": "最近经营情况怎么样",
+        "reason": "missing_metric",
+    }
+    payload.update(overrides)
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def test_semantic_decider_uses_small_model_when_confident():
+    small_llm = FakeAsyncLLM([_decision_json(confidence=0.84)])
+    fallback_llm = FakeAsyncLLM([_decision_json(confidence=0.9, action="run_query")])
+    decider = SemanticQueryPreflightDecider(
+        small_llm=small_llm,
+        fallback_llm=fallback_llm,
+        confidence_threshold=0.75,
+    )
+
+    decision = asyncio.run(decider.decide("最近经营情况怎么样"))
+
+    assert decision["action"] == "ask_clarification"
+    assert decision["confidence"] == 0.84
+    assert len(small_llm.calls) == 1
+    assert fallback_llm.calls == []
+
+
+def test_semantic_decider_uses_fallback_model_for_low_confidence():
+    small_llm = FakeAsyncLLM([_decision_json(confidence=0.51, reason="weak_guess")])
+    fallback_llm = FakeAsyncLLM([_decision_json(confidence=0.88, action="run_query", reason="fallback_confident")])
+    decider = SemanticQueryPreflightDecider(
+        small_llm=small_llm,
+        fallback_llm=fallback_llm,
+        confidence_threshold=0.75,
+    )
+
+    decision = asyncio.run(decider.decide("最近经营情况怎么样"))
+
+    assert decision["action"] == "run_query"
+    assert decision["reason"] == "fallback_confident"
+    assert len(small_llm.calls) == 1
+    assert len(fallback_llm.calls) == 1
+
+
+def test_semantic_decider_defaults_to_run_query_when_both_models_fail():
+    small_llm = FakeAsyncLLM([ValueError("small unavailable")])
+    fallback_llm = FakeAsyncLLM([ValueError("fallback unavailable")])
+    decider = SemanticQueryPreflightDecider(
+        small_llm=small_llm,
+        fallback_llm=fallback_llm,
+        confidence_threshold=0.75,
+    )
+
+    decision = asyncio.run(decider.decide("最近经营情况怎么样"))
+
+    assert decision["action"] == "run_query"
+    assert decision["reason"] == "semantic_preflight_failed_default_allow"
+```
+
+- [ ] **Step 2: Run semantic tests to verify they fail**
+
+Run:
+
+```bash
+uv run pytest tests/runtime/test_query_preflight.py::test_semantic_decider_uses_small_model_when_confident tests/runtime/test_query_preflight.py::test_semantic_decider_uses_fallback_model_for_low_confidence tests/runtime/test_query_preflight.py::test_semantic_decider_defaults_to_run_query_when_both_models_fail -q
+```
+
+Expected: FAIL because `SemanticQueryPreflightDecider` does not exist.
+
+- [ ] **Step 3: Implement semantic decider**
+
+Append to `app/runtime/query_preflight.py`:
+
+```python
+import json
+from pathlib import Path
+
+from app.conf.app_config import app_config
+
+
+def _extract_content(response: Any) -> str:
+    content = getattr(response, "content", response)
+    return str(content)
+
+
+def _load_preflight_prompt() -> str:
+    project_root = Path(__file__).parents[2]
+    return (project_root / "prompts" / "query_preflight_decision.prompt").read_text(
+        encoding="utf-8"
+    )
+
+
+def parse_preflight_decision(raw_content: str, *, original_query: str) -> QueryPreflightDecision:
+    payload = json.loads(raw_content)
+    action = payload.get("action")
+    intent = payload.get("intent")
+    confidence = float(payload.get("confidence", 0.0))
+
+    if action not in {"run_query", "ask_clarification", "direct_message"}:
+        raise ValueError(f"invalid preflight action: {action}")
+    if intent not in {"data_query", "ambiguous_data_query", "guidance", "unsupported", "chitchat"}:
+        raise ValueError(f"invalid preflight intent: {intent}")
+
+    message = payload.get("message")
+    clarification_questions = payload.get("clarification_questions") or []
+    missing_slots = payload.get("missing_slots") or []
+
+    if action == "run_query":
+        message = None
+        clarification_questions = []
+        missing_slots = []
+
+    return QueryPreflightDecision(
+        action=action,
+        intent=intent,
+        confidence=confidence,
+        message=message,
+        clarification_questions=list(clarification_questions),
+        missing_slots=list(missing_slots),
+        normalized_query=str(payload.get("normalized_query") or original_query),
+        reason=str(payload.get("reason") or "semantic_decision"),
+    )
+
+
+class SemanticQueryPreflightDecider:
+    """Semantic router that uses a small model first and a larger model only as fallback."""
+
+    def __init__(self, *, small_llm: Any, fallback_llm: Any, confidence_threshold: float) -> None:
+        self.small_llm = small_llm
+        self.fallback_llm = fallback_llm
+        self.confidence_threshold = confidence_threshold
+        self.prompt_template = _load_preflight_prompt()
+
+    async def decide(self, query: str) -> QueryPreflightDecision:
+        small_decision = await self._try_model(self.small_llm, query=query)
+        if small_decision is not None and small_decision["confidence"] >= self.confidence_threshold:
+            return small_decision
+
+        fallback_decision = await self._try_model(self.fallback_llm, query=query)
+        if fallback_decision is not None:
+            return fallback_decision
+
+        normalized_query = " ".join(query.strip().split())
+        return build_run_query_decision(
+            normalized_query=normalized_query,
+            reason="semantic_preflight_failed_default_allow",
+        )
+
+    async def _try_model(self, model: Any, *, query: str) -> QueryPreflightDecision | None:
+        try:
+            prompt = self.prompt_template.format(query=query)
+            response = await model.ainvoke(prompt)
+            return parse_preflight_decision(_extract_content(response), original_query=query)
+        except Exception:
+            return None
+```
+
+- [ ] **Step 4: Run semantic tests**
+
+Run:
+
+```bash
+uv run pytest tests/runtime/test_query_preflight.py::test_semantic_decider_uses_small_model_when_confident tests/runtime/test_query_preflight.py::test_semantic_decider_uses_fallback_model_for_low_confidence tests/runtime/test_query_preflight.py::test_semantic_decider_defaults_to_run_query_when_both_models_fail -q
+```
+
+Expected: PASS.
+
+- [ ] **Step 5: Commit semantic decider**
+
+```bash
+git add app/runtime/query_preflight.py tests/runtime/test_query_preflight.py
+git commit -m "feat: add semantic query preflight decider"
+```
+
+---
+
+## Task 4: Add Hybrid Cascade And Default Model Factory
+
+**Files:**
+- Modify: `app/runtime/query_preflight.py`
+- Modify: `tests/runtime/test_query_preflight.py`
+
+- [ ] **Step 1: Write failing hybrid tests**
+
+Append to `tests/runtime/test_query_preflight.py`:
+
+```python
+from app.runtime.query_preflight import (
+    HybridQueryPreflightDecider,
+    QueryPreflightDecision,
+    build_default_preflight_decider,
+)
+
+
+class FixedAsyncDecider:
+    def __init__(self, decision: QueryPreflightDecision):
+        self.decision = decision
+        self.calls = []
+
+    async def decide(self, query: str) -> QueryPreflightDecision:
+        self.calls.append(query)
+        return self.decision
+
+
+def test_hybrid_skips_semantic_when_rule_has_hard_decision():
+    rule_decider = FixedAsyncDecider(
+        {
+            "action": "direct_message",
+            "intent": "chitchat",
+            "confidence": 0.95,
+            "message": "你好",
+            "clarification_questions": [],
+            "missing_slots": [],
+            "normalized_query": "你好",
+            "reason": "chitchat",
+        }
+    )
+    semantic_decider = FixedAsyncDecider(
+        {
+            "action": "run_query",
+            "intent": "data_query",
+            "confidence": 0.8,
+            "message": None,
+            "clarification_questions": [],
+            "missing_slots": [],
+            "normalized_query": "你好",
+            "reason": "semantic",
+        }
+    )
+    hybrid = HybridQueryPreflightDecider(rule_decider=rule_decider, semantic_decider=semantic_decider)
+
+    decision = asyncio.run(hybrid.decide("你好"))
+
+    assert decision["reason"] == "chitchat"
+    assert rule_decider.calls == ["你好"]
+    assert semantic_decider.calls == []
+
+
+def test_hybrid_uses_semantic_when_rule_default_allows():
+    rule_decider = FixedAsyncDecider(
+        {
+            "action": "run_query",
+            "intent": "data_query",
+            "confidence": 0.6,
+            "message": None,
+            "clarification_questions": [],
+            "missing_slots": [],
+            "normalized_query": "最近经营情况怎么样",
+            "reason": "default_allow_semantic_check",
+        }
+    )
+    semantic_decider = FixedAsyncDecider(
+        {
+            "action": "ask_clarification",
+            "intent": "ambiguous_data_query",
+            "confidence": 0.82,
+            "message": "你想看哪个指标？",
+            "clarification_questions": ["你想看哪个指标？"],
+            "missing_slots": ["metric"],
+            "normalized_query": "最近经营情况怎么样",
+            "reason": "missing_metric",
+        }
+    )
+    hybrid = HybridQueryPreflightDecider(rule_decider=rule_decider, semantic_decider=semantic_decider)
+
+    decision = asyncio.run(hybrid.decide("最近经营情况怎么样"))
+
+    assert decision["action"] == "ask_clarification"
+    assert decision["reason"] == "missing_metric"
+    assert semantic_decider.calls == ["最近经营情况怎么样"]
+
+
+def test_default_preflight_decider_can_be_built_from_config():
+    decider = build_default_preflight_decider()
+
+    assert isinstance(decider, HybridQueryPreflightDecider)
+```
+
+- [ ] **Step 2: Run hybrid tests to verify they fail**
+
+Run:
+
+```bash
+uv run pytest tests/runtime/test_query_preflight.py::test_hybrid_skips_semantic_when_rule_has_hard_decision tests/runtime/test_query_preflight.py::test_hybrid_uses_semantic_when_rule_default_allows tests/runtime/test_query_preflight.py::test_default_preflight_decider_can_be_built_from_config -q
+```
+
+Expected: FAIL because hybrid decider and default builder do not exist.
+
+- [ ] **Step 3: Implement hybrid cascade and model factory**
+
+Append to `app/runtime/query_preflight.py`:
+
+```python
+from langchain.chat_models import init_chat_model
+
+
+class HybridQueryPreflightDecider:
+    """Runs rules first, then semantic routing only when rules default-allow."""
+
+    def __init__(
+        self,
+        *,
+        rule_decider: QueryPreflightDecider,
+        semantic_decider: QueryPreflightDecider | None,
+    ) -> None:
+        self.rule_decider = rule_decider
+        self.semantic_decider = semantic_decider
+
+    async def decide(self, query: str) -> QueryPreflightDecision:
+        rule_decision = await self.rule_decider.decide(query)
+        if rule_decision["reason"] != "default_allow_semantic_check":
+            return rule_decision
+        if self.semantic_decider is None:
+            return rule_decision
+        return await self.semantic_decider.decide(query)
+
+
+def _build_chat_model(model_name: str):
+    return init_chat_model(
+        model=model_name,
+        model_provider="openai",
+        base_url=app_config.llm.base_url,
+        api_key=app_config.llm.api_key,
+        temperature=0,
+    )
+
+
+def build_default_preflight_decider() -> QueryPreflightDecider:
+    rule_decider = RuleBasedQueryPreflightDecider()
+    if not app_config.preflight.enable_semantic:
+        return HybridQueryPreflightDecider(
+            rule_decider=rule_decider,
+            semantic_decider=None,
+        )
+
+    semantic_decider = SemanticQueryPreflightDecider(
+        small_llm=_build_chat_model(app_config.preflight.small_model_name),
+        fallback_llm=_build_chat_model(app_config.preflight.fallback_model_name),
+        confidence_threshold=app_config.preflight.confidence_threshold,
+    )
+    return HybridQueryPreflightDecider(
+        rule_decider=rule_decider,
+        semantic_decider=semantic_decider,
+    )
+```
+
+- [ ] **Step 4: Run hybrid tests**
+
+Run:
+
+```bash
+uv run pytest tests/runtime/test_query_preflight.py::test_hybrid_skips_semantic_when_rule_has_hard_decision tests/runtime/test_query_preflight.py::test_hybrid_uses_semantic_when_rule_default_allows tests/runtime/test_query_preflight.py::test_default_preflight_decider_can_be_built_from_config -q
+```
+
+Expected: PASS.
+
+- [ ] **Step 5: Commit hybrid cascade**
+
+```bash
+git add app/runtime/query_preflight.py tests/runtime/test_query_preflight.py
+git commit -m "feat: add hybrid query preflight cascade"
+```
+
+---
+
+## Task 5: Inject Hybrid Preflight Into QueryRuntime
 
 **Files:**
 - Modify: `app/runtime/query_runtime.py`
 - Modify: `tests/runtime/test_query_runtime.py`
 
-- [ ] **Step 1: Write the failing runtime pass-through test**
+- [ ] **Step 1: Write failing runtime tests**
 
 Append to `tests/runtime/test_query_runtime.py`:
 
@@ -309,7 +825,7 @@ class FakePreflightDecider:
         self.decision = decision
         self.calls = []
 
-    def decide(self, query: str):
+    async def decide(self, query: str):
         self.calls.append(query)
         return self.decision
 
@@ -325,6 +841,7 @@ def test_query_runtime_preflight_run_query_preserves_graph_execution():
             "confidence": 0.6,
             "message": None,
             "clarification_questions": [],
+            "missing_slots": [],
             "normalized_query": "sales by region",
             "reason": "default_allow",
         }
@@ -351,7 +868,7 @@ def test_query_runtime_preflight_run_query_preserves_graph_execution():
     assert chunks[-1]["type"] == "completed"
 ```
 
-- [ ] **Step 2: Run the pass-through test to verify it fails**
+- [ ] **Step 2: Run the runtime pass-through test to verify it fails**
 
 Run:
 
@@ -359,17 +876,14 @@ Run:
 uv run pytest tests/runtime/test_query_runtime.py::test_query_runtime_preflight_run_query_preserves_graph_execution -q
 ```
 
-Expected: FAIL with `TypeError: QueryRuntime.__init__() got an unexpected keyword argument 'preflight_decider'`.
+Expected: FAIL with unexpected `preflight_decider` argument.
 
-- [ ] **Step 3: Add preflight injection to `QueryRuntime`**
+- [ ] **Step 3: Add runtime injection and logging**
 
 Modify imports in `app/runtime/query_runtime.py`:
 
 ```python
-from app.runtime.query_preflight import (
-    QueryPreflightDecider,
-    RuleBasedQueryPreflightDecider,
-)
+from app.runtime.query_preflight import QueryPreflightDecider, build_default_preflight_decider
 ```
 
 Modify `QueryRuntime.__init__` signature:
@@ -380,16 +894,16 @@ Modify `QueryRuntime.__init__` signature:
     ) -> None:
 ```
 
-Set the field inside `__init__`:
+Set:
 
 ```python
-        self.preflight_decider = preflight_decider or RuleBasedQueryPreflightDecider()
+        self.preflight_decider = preflight_decider or build_default_preflight_decider()
 ```
 
-Do not change the existing graph execution branch yet except to call the decider near the start of `stream()`:
+Near the top of `stream()`, after the initial `query_runtime_started` log:
 
 ```python
-        preflight_decision = self.preflight_decider.decide(query)
+        preflight_decision = await self.preflight_decider.decide(query)
         preflight_record = build_query_lifecycle_record(
             layer="runtime",
             action="query_preflight_decision",
@@ -404,14 +918,10 @@ Do not change the existing graph execution branch yet except to call the decider
                 "preflight_reason": preflight_decision["reason"],
             }
         )
-        logger.bind(
-            **preflight_record
-        ).info("query preflight decision")
+        logger.bind(**preflight_record).info("query preflight decision")
 ```
 
-Leave early-exit behavior for Task 3.
-
-- [ ] **Step 4: Run the pass-through test**
+- [ ] **Step 4: Run runtime tests**
 
 Run:
 
@@ -421,32 +931,22 @@ uv run pytest tests/runtime/test_query_runtime.py::test_query_runtime_preflight_
 
 Expected: PASS.
 
-- [ ] **Step 5: Run existing runtime tests**
-
-Run:
-
-```bash
-uv run pytest tests/runtime/test_query_runtime.py -q
-```
-
-Expected: PASS. If the logging test fails because it now observes one extra `query_preflight_decision` bind call, update that test to assert the new preflight log between `query_runtime_started` and `query_runtime_event_emitted`.
-
-- [ ] **Step 6: Commit runtime preflight injection**
+- [ ] **Step 5: Commit runtime injection**
 
 ```bash
 git add app/runtime/query_runtime.py tests/runtime/test_query_runtime.py
-git commit -m "feat: inject query preflight into runtime"
+git commit -m "feat: inject hybrid query preflight into runtime"
 ```
 
 ---
 
-## Task 3: Emit Clarification Early-Exit Events
+## Task 6: Add Runtime Early Exit Events
 
 **Files:**
 - Modify: `app/runtime/query_runtime.py`
 - Modify: `tests/runtime/test_query_runtime.py`
 
-- [ ] **Step 1: Write the failing clarification early-exit test**
+- [ ] **Step 1: Write failing early-exit tests**
 
 Append to `tests/runtime/test_query_runtime.py`:
 
@@ -460,14 +960,11 @@ def test_query_runtime_preflight_clarification_skips_graph_and_completes():
             "action": "ask_clarification",
             "intent": "ambiguous_data_query",
             "confidence": 0.9,
-            "message": "可以的。为了查得更准一点，请补充你想看的指标、时间范围和分析维度。",
-            "clarification_questions": [
-                "想看哪个指标？",
-                "时间范围是什么？",
-                "需要按哪个维度查看？",
-            ],
-            "normalized_query": "看一下",
-            "reason": "query_too_short_or_underspecified",
+            "message": "你想看哪个指标？",
+            "clarification_questions": ["你想看哪个指标？"],
+            "missing_slots": ["metric"],
+            "normalized_query": "最近经营情况怎么样",
+            "reason": "missing_metric",
         }
     )
     runtime = QueryRuntime(
@@ -482,7 +979,7 @@ def test_query_runtime_preflight_clarification_skips_graph_and_completes():
     )
 
     async def collect():
-        return [chunk async for chunk in runtime.stream("看一下")]
+        return [chunk async for chunk in runtime.stream("最近经营情况怎么样")]
 
     chunks = asyncio.run(collect())
 
@@ -490,124 +987,13 @@ def test_query_runtime_preflight_clarification_skips_graph_and_completes():
     assert [chunk["type"] for chunk in chunks] == ["result", "completed"]
     assert chunks[0]["payload"]["data"] == {
         "kind": "clarification",
-        "message": "可以的。为了查得更准一点，请补充你想看的指标、时间范围和分析维度。",
-        "questions": [
-            "想看哪个指标？",
-            "时间范围是什么？",
-            "需要按哪个维度查看？",
-        ],
-        "reason": "query_too_short_or_underspecified",
+        "message": "你想看哪个指标？",
+        "questions": ["你想看哪个指标？"],
+        "missing_slots": ["metric"],
+        "reason": "missing_metric",
     }
-```
 
-- [ ] **Step 2: Run the clarification test to verify it fails**
 
-Run:
-
-```bash
-uv run pytest tests/runtime/test_query_runtime.py::test_query_runtime_preflight_clarification_skips_graph_and_completes -q
-```
-
-Expected: FAIL because `ask_clarification` still enters the graph.
-
-- [ ] **Step 3: Implement clarification early exit**
-
-Modify imports in `app/runtime/query_runtime.py`:
-
-```python
-from app.events import (
-    EventEnvelope,
-    RawGraphChunk,
-    build_completed_event,
-    build_result_event,
-    normalize_graph_chunk,
-)
-```
-
-Add this helper method to `QueryRuntime`:
-
-```python
-    @staticmethod
-    def _build_preflight_result_payload(preflight_decision):
-        if preflight_decision["action"] == "ask_clarification":
-            return {
-                "kind": "clarification",
-                "message": preflight_decision["message"],
-                "questions": preflight_decision["clarification_questions"],
-                "reason": preflight_decision["reason"],
-            }
-        return {
-            "kind": "message",
-            "message": preflight_decision["message"],
-            "reason": preflight_decision["reason"],
-        }
-```
-
-After logging `preflight_decision` in `stream()`, add:
-
-```python
-        if preflight_decision["action"] == "ask_clarification":
-            result_event = build_result_event(
-                data=self._build_preflight_result_payload(preflight_decision)
-            )
-            logger.bind(
-                **build_query_event_record(
-                    layer="runtime",
-                    action="query_preflight_event_emitted",
-                    query_text=query,
-                    status="ok",
-                    event=result_event,
-                )
-            ).info("query preflight emitted clarification event")
-            yield result_event
-
-            completed_event = build_completed_event()
-            logger.bind(
-                **build_query_event_record(
-                    layer="runtime",
-                    action="query_runtime_completed",
-                    query_text=query,
-                    status="ok",
-                    event=completed_event,
-                    elapsed_ms=(perf_counter() - started) * 1000,
-                )
-            ).info("query runtime completed")
-            yield completed_event
-            return
-```
-
-Keep the existing graph branch below this block unchanged.
-
-- [ ] **Step 4: Run the clarification test**
-
-Run:
-
-```bash
-uv run pytest tests/runtime/test_query_runtime.py::test_query_runtime_preflight_clarification_skips_graph_and_completes -q
-```
-
-Expected: PASS.
-
-- [ ] **Step 5: Commit clarification early exit**
-
-```bash
-git add app/runtime/query_runtime.py tests/runtime/test_query_runtime.py
-git commit -m "feat: add preflight clarification response"
-```
-
----
-
-## Task 4: Emit Direct Message Early-Exit Events And Delay Default Graph Resolution
-
-**Files:**
-- Modify: `app/runtime/query_runtime.py`
-- Modify: `tests/runtime/test_query_runtime.py`
-
-- [ ] **Step 1: Write the failing direct-message test**
-
-Append to `tests/runtime/test_query_runtime.py`:
-
-```python
 def test_query_runtime_preflight_direct_message_skips_graph_and_completes():
     fake_runner = FakeGraphRunner(
         chunks=[{"type": "progress", "step": "should_not_run", "status": "running"}]
@@ -617,8 +1003,9 @@ def test_query_runtime_preflight_direct_message_skips_graph_and_completes():
             "action": "direct_message",
             "intent": "chitchat",
             "confidence": 0.95,
-            "message": "我主要可以帮你做经营数据查询。你可以问：最近7天各门店销售额是多少？",
+            "message": "我主要可以帮你做经营数据查询。",
             "clarification_questions": [],
+            "missing_slots": [],
             "normalized_query": "你好",
             "reason": "chitchat",
         }
@@ -643,60 +1030,56 @@ def test_query_runtime_preflight_direct_message_skips_graph_and_completes():
     assert [chunk["type"] for chunk in chunks] == ["result", "completed"]
     assert chunks[0]["payload"]["data"] == {
         "kind": "message",
-        "message": "我主要可以帮你做经营数据查询。你可以问：最近7天各门店销售额是多少？",
+        "message": "我主要可以帮你做经营数据查询。",
         "reason": "chitchat",
     }
 ```
 
-Append a default-resolution test:
-
-```python
-def test_query_runtime_preflight_skip_does_not_resolve_default_graph_runner():
-    preflight_decider = FakePreflightDecider(
-        {
-            "action": "direct_message",
-            "intent": "chitchat",
-            "confidence": 0.95,
-            "message": "我主要可以帮你做经营数据查询。你可以问：最近7天各门店销售额是多少？",
-            "clarification_questions": [],
-            "normalized_query": "你好",
-            "reason": "chitchat",
-        }
-    )
-    runtime = QueryRuntime(
-        meta_mysql_repository=object(),
-        embedding_client=object(),
-        dw_mysql_repository=object(),
-        column_qdrant_repository=object(),
-        metric_qdrant_repository=object(),
-        value_es_repository=object(),
-        preflight_decider=preflight_decider,
-    )
-
-    async def collect():
-        with patch.object(QueryRuntime, "_default_graph_runner") as default_graph_runner:
-            chunks = [chunk async for chunk in runtime.stream("你好")]
-            default_graph_runner.assert_not_called()
-            return chunks
-
-    chunks = asyncio.run(collect())
-
-    assert [chunk["type"] for chunk in chunks] == ["result", "completed"]
-```
-
-- [ ] **Step 2: Run the direct-message tests to verify they fail**
+- [ ] **Step 2: Run early-exit tests to verify they fail**
 
 Run:
 
 ```bash
-uv run pytest tests/runtime/test_query_runtime.py::test_query_runtime_preflight_direct_message_skips_graph_and_completes tests/runtime/test_query_runtime.py::test_query_runtime_preflight_skip_does_not_resolve_default_graph_runner -q
+uv run pytest tests/runtime/test_query_runtime.py::test_query_runtime_preflight_clarification_skips_graph_and_completes tests/runtime/test_query_runtime.py::test_query_runtime_preflight_direct_message_skips_graph_and_completes -q
 ```
 
-Expected: FAIL because `direct_message` still enters the graph or default graph resolution happens before the preflight skip returns.
+Expected: FAIL because non-`run_query` decisions still enter the graph.
 
-- [ ] **Step 3: Generalize the early-exit branch**
+- [ ] **Step 3: Implement early-exit payloads**
 
-Replace the `ask_clarification` specific branch in `QueryRuntime.stream()` with:
+Modify imports in `app/runtime/query_runtime.py`:
+
+```python
+from app.events import (
+    EventEnvelope,
+    RawGraphChunk,
+    build_completed_event,
+    build_result_event,
+    normalize_graph_chunk,
+)
+```
+
+Add helper:
+
+```python
+    @staticmethod
+    def _build_preflight_result_payload(preflight_decision):
+        if preflight_decision["action"] == "ask_clarification":
+            return {
+                "kind": "clarification",
+                "message": preflight_decision["message"],
+                "questions": preflight_decision["clarification_questions"],
+                "missing_slots": preflight_decision["missing_slots"],
+                "reason": preflight_decision["reason"],
+            }
+        return {
+            "kind": "message",
+            "message": preflight_decision["message"],
+            "reason": preflight_decision["reason"],
+        }
+```
+
+After preflight logging:
 
 ```python
         if preflight_decision["action"] in {"ask_clarification", "direct_message"}:
@@ -729,116 +1112,37 @@ Replace the `ask_clarification` specific branch in `QueryRuntime.stream()` with:
             return
 ```
 
-Confirm the graph runner resolution remains below this branch:
+Confirm graph runner resolution remains below this early-exit branch.
 
-```python
-        graph_runner = self.graph_runner
-        if graph_runner is None:
-            graph_runner = self._default_graph_runner()
-            self.graph_runner = graph_runner
-```
-
-- [ ] **Step 4: Run the direct-message tests**
+- [ ] **Step 4: Run early-exit tests**
 
 Run:
 
 ```bash
-uv run pytest tests/runtime/test_query_runtime.py::test_query_runtime_preflight_direct_message_skips_graph_and_completes tests/runtime/test_query_runtime.py::test_query_runtime_preflight_skip_does_not_resolve_default_graph_runner -q
+uv run pytest tests/runtime/test_query_runtime.py::test_query_runtime_preflight_clarification_skips_graph_and_completes tests/runtime/test_query_runtime.py::test_query_runtime_preflight_direct_message_skips_graph_and_completes -q
 ```
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit direct-message early exit**
+- [ ] **Step 5: Commit early exits**
 
 ```bash
 git add app/runtime/query_runtime.py tests/runtime/test_query_runtime.py
-git commit -m "feat: add preflight direct message response"
+git commit -m "feat: add query preflight early exits"
 ```
 
 ---
 
-## Task 5: Export Runtime Preflight Types And Lock Observability
+## Task 7: Export Types And Verify Guardrails
 
 **Files:**
 - Modify: `app/runtime/__init__.py`
-- Modify: `tests/runtime/test_query_runtime.py`
+- Modify if needed: `tests/runtime/test_query_runtime.py`
+- Modify if needed: `tests/services/test_query_service.py`
+- Modify if needed: `tests/api/test_query_route.py`
+- Modify if needed: `tests/api/test_query_route_errors.py`
 
-- [ ] **Step 1: Write the failing lazy-export test**
-
-Append to `tests/runtime/test_query_preflight.py`:
-
-```python
-def test_runtime_package_lazily_exports_preflight_decider_types():
-    import app.runtime as runtime
-
-    assert runtime.RuleBasedQueryPreflightDecider is RuleBasedQueryPreflightDecider
-```
-
-- [ ] **Step 2: Write or update the runtime observability test**
-
-Append to `tests/runtime/test_query_runtime.py`:
-
-```python
-def test_query_runtime_logs_preflight_decision_before_graph_events():
-    runtime = QueryRuntime(
-        meta_mysql_repository=object(),
-        embedding_client=object(),
-        dw_mysql_repository=object(),
-        column_qdrant_repository=object(),
-        metric_qdrant_repository=object(),
-        value_es_repository=object(),
-        graph_runner=FakeGraphRunner(
-            chunks=[{"type": "progress", "step": "extract_keywords", "status": "running"}]
-        ),
-        preflight_decider=FakePreflightDecider(
-            {
-                "action": "run_query",
-                "intent": "data_query",
-                "confidence": 0.6,
-                "message": None,
-                "clarification_questions": [],
-                "normalized_query": "sales by region",
-                "reason": "default_allow",
-            }
-        ),
-    )
-
-    async def collect():
-        with patch("app.runtime.query_runtime.logger") as logger_mock:
-            chunks = [chunk async for chunk in runtime.stream("sales by region")]
-            return chunks, logger_mock
-
-    chunks, logger_mock = asyncio.run(collect())
-
-    assert chunks[0]["type"] == "progress"
-    bind_payloads = [call.kwargs for call in logger_mock.bind.call_args_list]
-    preflight_payload = next(
-        payload
-        for payload in bind_payloads
-        if payload["action"] == "query_preflight_decision"
-    )
-    assert preflight_payload["layer"] == "runtime"
-    assert preflight_payload["query_text"] == "sales by region"
-    assert preflight_payload["status"] == "ok"
-    assert preflight_payload["preflight_action"] == "run_query"
-    assert preflight_payload["preflight_intent"] == "data_query"
-    assert preflight_payload["preflight_confidence"] == 0.6
-    assert preflight_payload["preflight_reason"] == "default_allow"
-```
-
-If `test_query_runtime_logs_normalized_event_emission` already checks fixed logger call positions, update that existing test to search `bind_payloads` by `action` instead of hard-coded indexes.
-
-- [ ] **Step 3: Run the export and observability tests to verify failures**
-
-Run:
-
-```bash
-uv run pytest tests/runtime/test_query_preflight.py::test_runtime_package_lazily_exports_preflight_decider_types tests/runtime/test_query_runtime.py::test_query_runtime_logs_preflight_decision_before_graph_events -q
-```
-
-Expected: FAIL because `app.runtime` does not export the preflight decider yet, and logging assertions may not include all preflight fields.
-
-- [ ] **Step 4: Add lazy exports**
+- [ ] **Step 1: Add lazy exports**
 
 Modify `app/runtime/__init__.py`:
 
@@ -847,9 +1151,11 @@ __all__ = [
     "EmbeddingClient",
     "QueryInputState",
     "QueryRuntime",
+    "HybridQueryPreflightDecider",
     "QueryPreflightDecision",
     "QueryPreflightDecider",
     "RuleBasedQueryPreflightDecider",
+    "SemanticQueryPreflightDecider",
 ]
 ```
 
@@ -857,54 +1163,31 @@ Extend `__getattr__`:
 
 ```python
     if name in {
+        "HybridQueryPreflightDecider",
         "QueryPreflightDecision",
         "QueryPreflightDecider",
         "RuleBasedQueryPreflightDecider",
+        "SemanticQueryPreflightDecider",
     }:
         from app.runtime.query_preflight import (
+            HybridQueryPreflightDecider,
             QueryPreflightDecider,
             QueryPreflightDecision,
             RuleBasedQueryPreflightDecider,
+            SemanticQueryPreflightDecider,
         )
 
         exports = {
+            "HybridQueryPreflightDecider": HybridQueryPreflightDecider,
             "QueryPreflightDecision": QueryPreflightDecision,
             "QueryPreflightDecider": QueryPreflightDecider,
             "RuleBasedQueryPreflightDecider": RuleBasedQueryPreflightDecider,
+            "SemanticQueryPreflightDecider": SemanticQueryPreflightDecider,
         }
         return exports[name]
 ```
 
-Keep `__dir__` unchanged because it already returns `sorted(__all__)`.
-
-- [ ] **Step 5: Run the export and observability tests**
-
-Run:
-
-```bash
-uv run pytest tests/runtime/test_query_preflight.py::test_runtime_package_lazily_exports_preflight_decider_types tests/runtime/test_query_runtime.py::test_query_runtime_logs_preflight_decision_before_graph_events -q
-```
-
-Expected: PASS.
-
-- [ ] **Step 6: Commit exports and observability guardrails**
-
-```bash
-git add app/runtime/__init__.py tests/runtime/test_query_preflight.py tests/runtime/test_query_runtime.py
-git commit -m "test: lock query preflight observability"
-```
-
----
-
-## Task 6: Run The Focused Verification Suite
-
-**Files:**
-- Modify if needed: `tests/runtime/test_query_runtime.py`
-- Modify if needed: `tests/services/test_query_service.py`
-- Modify if needed: `tests/api/test_query_route.py`
-- Modify if needed: `tests/api/test_query_route_errors.py`
-
-- [ ] **Step 1: Run preflight and runtime tests**
+- [ ] **Step 2: Run preflight and runtime tests**
 
 Run:
 
@@ -914,7 +1197,7 @@ uv run pytest tests/runtime/test_query_preflight.py tests/runtime/test_query_run
 
 Expected: PASS.
 
-- [ ] **Step 2: Run service and API stream guardrails**
+- [ ] **Step 3: Run service and API stream guardrails**
 
 Run:
 
@@ -924,16 +1207,7 @@ uv run pytest tests/services/test_query_service.py tests/api/test_query_route.py
 
 Expected: PASS.
 
-If these fail because fake runtime events now include preflight result payloads in a specific test, update only that test fixture or assertion so it continues to assert the public SSE envelope:
-
-```python
-assert message.startswith("data: ")
-assert '"type": "result"' in message or '"type": "completed"' in message
-```
-
-Do not weaken route or service tests that assert error handling or stream formatting.
-
-- [ ] **Step 3: Run observability and event protocol guardrails**
+- [ ] **Step 4: Run event and observability guardrails**
 
 Run:
 
@@ -943,48 +1217,39 @@ uv run pytest tests/events/test_query_events.py tests/observability/test_query_o
 
 Expected: PASS.
 
-- [ ] **Step 4: Run the lightweight backend regression set**
+- [ ] **Step 5: Commit exports and guardrail adjustments**
 
-Run:
-
-```bash
-uv run pytest tests/runtime/test_query_preflight.py tests/runtime/test_query_runtime.py tests/services/test_query_service.py tests/api/test_query_route.py tests/api/test_query_route_errors.py tests/events/test_query_events.py tests/observability/test_query_observability.py -q
-```
-
-Expected: PASS.
-
-- [ ] **Step 5: Commit final guardrail adjustments if any were needed**
-
-If Step 2 or Step 3 required test-only compatibility edits, commit them:
+If files changed in this task:
 
 ```bash
-git add tests/runtime/test_query_runtime.py tests/services/test_query_service.py tests/api/test_query_route.py tests/api/test_query_route_errors.py tests/events/test_query_events.py tests/observability/test_query_observability.py
-git commit -m "test: verify query preflight guardrails"
+git add app/runtime/__init__.py tests/runtime/test_query_runtime.py tests/services/test_query_service.py tests/api/test_query_route.py tests/api/test_query_route_errors.py tests/events/test_query_events.py tests/observability/test_query_observability.py
+git commit -m "test: verify hybrid query preflight guardrails"
 ```
 
-If no files changed in this task, do not create an empty commit.
+If only `app/runtime/__init__.py` changed:
+
+```bash
+git add app/runtime/__init__.py
+git commit -m "feat: export query preflight runtime types"
+```
 
 ---
 
 ## Self-Review Notes
 
 - Spec coverage:
-  - preflight decision before graph execution: Tasks 2 through 4
-  - no graph rewrite: all tasks explicitly avoid `app/agent/graph.py`
-  - no event protocol change: Tasks 3 and 4 use existing `build_result_event` and `build_completed_event`
-  - rule-based first version: Task 1
-  - optional decider injection for future LLM version: Task 2
-  - delayed graph resolution for early exits: Task 4
-  - observability of decisions: Task 5
+  - rule layer remains cheap and limited to clear hard cases
+  - small model performs the normal semantic decision
+  - large model is called only on low confidence, parse failure, or small-model error
+  - complete semantic failure defaults to `run_query`
+  - graph, route, service, and event envelope remain unchanged
 - Completeness scan:
-  - no vague deferred-work markers remain
-  - every task includes concrete file paths, test code, commands, expected failures, implementation snippets, and expected passes
+  - every task includes concrete files, tests, commands, expected failures, implementation snippets, and expected passes
 - Type consistency:
-  - `QueryPreflightDecision` uses stable keys: `action`, `intent`, `confidence`, `message`, `clarification_questions`, `normalized_query`, `reason`
-  - runtime tests use the same action values as the preflight module: `run_query`, `ask_clarification`, `direct_message`
-  - emitted payload `kind` values are `clarification` and `message`, matching the design
+  - all deciders expose async `decide(query) -> QueryPreflightDecision`
+  - `missing_slots` is present in semantic decisions and clarification payloads
+  - early-exit payloads use existing `result` and `completed` events
 - Scope discipline:
-  - the plan does not add an LLM classifier
-  - the plan does not add frontend rendering work
-  - the plan does not introduce multi-turn memory
-  - uncertain queries continue to default to the existing graph
+  - this plan does not add frontend rendering work
+  - this plan does not introduce multi-turn memory
+  - this plan does not call the large model unless the small semantic decision is weak or unavailable

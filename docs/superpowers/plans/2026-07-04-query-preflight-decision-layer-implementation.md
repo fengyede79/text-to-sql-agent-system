@@ -390,17 +390,22 @@ Do not change the existing graph execution branch yet except to call the decider
 
 ```python
         preflight_decision = self.preflight_decider.decide(query)
+        preflight_record = build_query_lifecycle_record(
+            layer="runtime",
+            action="query_preflight_decision",
+            query_text=query,
+            status="ok",
+        )
+        preflight_record.update(
+            {
+                "preflight_action": preflight_decision["action"],
+                "preflight_intent": preflight_decision["intent"],
+                "preflight_confidence": preflight_decision["confidence"],
+                "preflight_reason": preflight_decision["reason"],
+            }
+        )
         logger.bind(
-            **build_query_lifecycle_record(
-                layer="runtime",
-                action="query_preflight_decision",
-                query_text=query,
-                status="ok",
-                preflight_action=preflight_decision["action"],
-                preflight_intent=preflight_decision["intent"],
-                preflight_confidence=preflight_decision["confidence"],
-                preflight_reason=preflight_decision["reason"],
-            )
+            **preflight_record
         ).info("query preflight decision")
 ```
 

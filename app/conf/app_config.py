@@ -88,6 +88,17 @@ class LLMConfig:
 
 
 @dataclass
+class PreflightConfig:
+    """Preflight semantic routing configuration."""
+
+    enable_semantic: bool
+    local_model_name: str
+    local_base_url: str
+    fallback_model_name: str
+    confidence_threshold: float
+
+
+@dataclass
 class AppConfig:
     """项目级总配置入口"""
 
@@ -98,6 +109,7 @@ class AppConfig:
     embedding: EmbeddingConfig
     es: ESConfig
     llm: LLMConfig
+    preflight: PreflightConfig
 
 
 # 从当前文件位置回到项目根目录，再定位到 conf/app_config.yaml

@@ -42,3 +42,10 @@ llm:
   model_name: qwen-turbo
   api_key: ${oc.env:LLM_API_KEY}
   base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+
+preflight:
+  enable_semantic: true
+  local_model_name: preflight-qwen2.5:0.5b
+  local_base_url: http://127.0.0.1:11434
+  fallback_model_name: qwen-plus
+  confidence_threshold: 0.75

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any, Literal, Protocol, TypedDict
 
 
@@ -104,3 +106,95 @@ class RuleBasedQueryPreflightDecider:
             normalized_query=normalized_query,
             reason="default_allow_semantic_check",
         )
+
+
+def _extract_content(response: Any) -> str:
+    content = getattr(response, "content", response)
+    return str(content)
+
+
+def _load_preflight_prompt() -> str:
+    project_root = Path(__file__).parents[2]
+    return (project_root / "prompts" / "query_preflight_decision.prompt").read_text(
+        encoding="utf-8"
+    )
+
+
+def _render_prompt(prompt_template: str, *, query: str) -> str:
+    return prompt_template.replace("{query}", query)
+
+
+def _strip_json_fences(raw_content: str) -> str:
+    content = raw_content.strip()
+    if content.startswith("```json"):
+        content = content.removeprefix("```json").strip()
+    elif content.startswith("```"):
+        content = content.removeprefix("```").strip()
+    if content.endswith("```"):
+        content = content.removesuffix("```").strip()
+    return content
+
+
+def parse_preflight_decision(raw_content: str, *, original_query: str) -> QueryPreflightDecision:
+    payload = json.loads(_strip_json_fences(raw_content))
+    action = payload.get("action")
+    intent = payload.get("intent")
+    confidence = float(payload.get("confidence", 0.0))
+
+    if action not in {"run_query", "ask_clarification", "direct_message"}:
+        raise ValueError(f"invalid preflight action: {action}")
+    if intent not in {"data_query", "ambiguous_data_query", "guidance", "unsupported", "chitchat"}:
+        raise ValueError(f"invalid preflight intent: {intent}")
+
+    message = payload.get("message")
+    clarification_questions = payload.get("clarification_questions") or []
+    missing_slots = payload.get("missing_slots") or []
+
+    if action == "run_query":
+        message = None
+        clarification_questions = []
+        missing_slots = []
+
+    return QueryPreflightDecision(
+        action=action,
+        intent=intent,
+        confidence=confidence,
+        message=message,
+        clarification_questions=list(clarification_questions),
+        missing_slots=list(missing_slots),
+        normalized_query=str(payload.get("normalized_query") or original_query),
+        reason=str(payload.get("reason") or "semantic_decision"),
+    )
+
+
+class SemanticQueryPreflightDecider:
+    """Semantic router that uses a small model first and a larger model only as fallback."""
+
+    def __init__(self, *, small_llm: Any, fallback_llm: Any, confidence_threshold: float) -> None:
+        self.small_llm = small_llm
+        self.fallback_llm = fallback_llm
+        self.confidence_threshold = confidence_threshold
+        self.prompt_template = _load_preflight_prompt()
+
+    async def decide(self, query: str) -> QueryPreflightDecision:
+        small_decision = await self._try_model(self.small_llm, query=query)
+        if small_decision is not None and small_decision["confidence"] >= self.confidence_threshold:
+            return small_decision
+
+        fallback_decision = await self._try_model(self.fallback_llm, query=query)
+        if fallback_decision is not None:
+            return fallback_decision
+
+        normalized_query = " ".join(query.strip().split())
+        return build_run_query_decision(
+            normalized_query=normalized_query,
+            reason="semantic_preflight_failed_default_allow",
+        )
+
+    async def _try_model(self, model: Any, *, query: str) -> QueryPreflightDecision | None:
+        try:
+            prompt = _render_prompt(self.prompt_template, query=query)
+            response = await model.ainvoke(prompt)
+            return parse_preflight_decision(_extract_content(response), original_query=query)
+        except Exception:
+            return None

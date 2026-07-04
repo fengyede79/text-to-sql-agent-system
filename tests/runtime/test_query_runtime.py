@@ -238,19 +238,25 @@ def test_query_runtime_logs_normalized_event_emission():
     assert bind_payloads[0]["status"] == "started"
 
     assert bind_payloads[1]["layer"] == "runtime"
-    assert bind_payloads[1]["action"] == "query_runtime_event_emitted"
+    assert bind_payloads[1]["action"] == "query_preflight_decision"
     assert bind_payloads[1]["query_text"] == "sales by region"
     assert bind_payloads[1]["status"] == "ok"
-    assert bind_payloads[1]["event_type"] == "progress"
-    assert bind_payloads[1]["step"] == "extract_keywords"
+    assert bind_payloads[1]["preflight_action"] == "run_query"
 
     assert bind_payloads[2]["layer"] == "runtime"
-    assert bind_payloads[2]["action"] == "query_runtime_completed"
+    assert bind_payloads[2]["action"] == "query_runtime_event_emitted"
     assert bind_payloads[2]["query_text"] == "sales by region"
     assert bind_payloads[2]["status"] == "ok"
-    assert bind_payloads[2]["event_type"] == "completed"
-    assert bind_payloads[2]["terminal_state"] == "completed"
-    assert "elapsed_ms" in bind_payloads[2]
+    assert bind_payloads[2]["event_type"] == "progress"
+    assert bind_payloads[2]["step"] == "extract_keywords"
+
+    assert bind_payloads[3]["layer"] == "runtime"
+    assert bind_payloads[3]["action"] == "query_runtime_completed"
+    assert bind_payloads[3]["query_text"] == "sales by region"
+    assert bind_payloads[3]["status"] == "ok"
+    assert bind_payloads[3]["event_type"] == "completed"
+    assert bind_payloads[3]["terminal_state"] == "completed"
+    assert "elapsed_ms" in bind_payloads[3]
 
 
 def test_query_runtime_uses_graph_with_retrieval_selection_node():

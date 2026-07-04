@@ -1,6 +1,15 @@
 from __future__ import annotations
 
-__all__ = ["EmbeddingClient", "QueryInputState", "QueryRuntime"]
+__all__ = [
+    "EmbeddingClient",
+    "QueryInputState",
+    "QueryRuntime",
+    "HybridQueryPreflightDecider",
+    "QueryPreflightDecision",
+    "QueryPreflightDecider",
+    "RuleBasedQueryPreflightDecider",
+    "SemanticQueryPreflightDecider",
+]
 
 
 def __getattr__(name: str):
@@ -8,6 +17,29 @@ def __getattr__(name: str):
         from app.agent.context import EmbeddingClient
 
         return EmbeddingClient
+    if name in {
+        "HybridQueryPreflightDecider",
+        "QueryPreflightDecision",
+        "QueryPreflightDecider",
+        "RuleBasedQueryPreflightDecider",
+        "SemanticQueryPreflightDecider",
+    }:
+        from app.runtime.query_preflight import (
+            HybridQueryPreflightDecider,
+            QueryPreflightDecider,
+            QueryPreflightDecision,
+            RuleBasedQueryPreflightDecider,
+            SemanticQueryPreflightDecider,
+        )
+
+        exports = {
+            "HybridQueryPreflightDecider": HybridQueryPreflightDecider,
+            "QueryPreflightDecision": QueryPreflightDecision,
+            "QueryPreflightDecider": QueryPreflightDecider,
+            "RuleBasedQueryPreflightDecider": RuleBasedQueryPreflightDecider,
+            "SemanticQueryPreflightDecider": SemanticQueryPreflightDecider,
+        }
+        return exports[name]
     if name in {"QueryInputState", "QueryRuntime"}:
         from app.runtime.query_runtime import QueryInputState, QueryRuntime
 

@@ -21,7 +21,7 @@
 - `app/agent/nodes/diagnose_recovery.py`
   - Model-backed observer/planner node. It calls the local observer first and escalates to the larger recovery model when needed.
 - `app/agent/nodes/prepare_recovery_retrieval.py`
-  - Applies a validated `retry_retrieval` plan by overriding the recall query/keywords and recording recovery state.
+  - Applies a validated `retry_retrieval` plan by overriding the recall query, clearing stale retrieval state, and recording recovery state.
 - `app/agent/nodes/finalize_recovery.py`
   - Emits final recovery messages for clarification, no-data explanation, stopped recovery, or accepted result notes.
 - `prompts/recovery_observer.prompt`
@@ -54,7 +54,7 @@
 - `app/agent/nodes/recall_value.py`
   - Use the active retrieval query for recovery value expansion.
 - `app/agent/nodes/generate_sql.py`
-  - Include recovery avoid hints and diagnosis when present.
+  - Include recovery avoid hints and diagnosis when present so `regenerate_sql` has concrete recovery context.
 - `app/agent/nodes/finalize_sql_result.py`
   - Preserve current finalization but include enough summary data for recovery trigger checks.
 - `tests/contracts/test_runtime_contracts.py`
@@ -210,11 +210,9 @@ class RecoveryIssueType(StrEnum):
 
 
 class RecoveryAction(StrEnum):
-    ACCEPT = "accept"
     ACCEPT_RESULT = "accept_result"
     REGENERATE_SQL = "regenerate_sql"
     RETRY_RETRIEVAL = "retry_retrieval"
-    ASK_USER = "ask_user"
     ASK_CLARIFICATION = "ask_clarification"
     EXPLAIN_NO_DATA = "explain_no_data"
     ESCALATE = "escalate"
@@ -274,7 +272,7 @@ class LargeRecoveryPlan(BaseModel):
     def validate_action_payload(self):
         if self.action == RecoveryAction.RETRY_RETRIEVAL and not self.retrieval_query.strip():
             raise ValueError("retry_retrieval requires retrieval_query")
-        if self.action in {RecoveryAction.ASK_CLARIFICATION, RecoveryAction.ASK_USER} and not self.user_message.strip():
+        if self.action == RecoveryAction.ASK_CLARIFICATION and not self.user_message.strip():
             raise ValueError("ask clarification requires user_message")
         if self.action == RecoveryAction.EXPLAIN_NO_DATA and not self.user_message.strip():
             raise ValueError("explain_no_data requires user_message")
@@ -493,6 +491,30 @@ def test_recovery_trigger_skips_normal_non_empty_result():
     assert reason is None
 
 
+def test_recovery_trigger_detects_top_n_too_few_rows():
+    reason = should_trigger_recovery(
+        {
+            "query": "top 10 products by sales",
+            "final_sql_status": "succeeded",
+            "sql_execution_result": {"status": "succeeded", "rows": [{"product_name": "A"}]},
+        }
+    )
+
+    assert reason == RecoveryTriggerReason.TOO_FEW_ROWS
+
+
+def test_recovery_trigger_detects_unfriendly_id_only_columns():
+    reason = should_trigger_recovery(
+        {
+            "query": "show product names by sales",
+            "final_sql_status": "succeeded",
+            "sql_execution_result": {"status": "succeeded", "rows": [{"product_id": "P001", "sales": 10}]},
+        }
+    )
+
+    assert reason == RecoveryTriggerReason.UNFRIENDLY_COLUMNS
+
+
 def test_check_recovery_writes_not_triggered_state_for_normal_result():
     result = asyncio.run(
         check_recovery(
@@ -536,7 +558,37 @@ def should_trigger_recovery(state: dict[str, Any]) -> RecoveryTriggerReason | No
     if execution.get("status") == "succeeded" and execution.get("rows") == []:
         return RecoveryTriggerReason.EMPTY_RESULT
 
+    rows = execution.get("rows") or []
+    query = str(state.get("query", "")).lower()
+    requested_top_n = _extract_requested_top_n(query)
+    if requested_top_n is not None and 0 < len(rows) < requested_top_n:
+        return RecoveryTriggerReason.TOO_FEW_ROWS
+
+    if _has_unfriendly_id_only_columns(query, rows):
+        return RecoveryTriggerReason.UNFRIENDLY_COLUMNS
+
     return None
+
+
+def _extract_requested_top_n(query: str) -> int | None:
+    import re
+
+    match = re.search(r"(?:top|前|后|最高|最低)\s*(\d+)", query)
+    if match is None:
+        return None
+    return int(match.group(1))
+
+
+def _has_unfriendly_id_only_columns(query: str, rows: list[dict[str, Any]]) -> bool:
+    if not rows:
+        return False
+    wants_name = any(token in query for token in ("name", "名称", "名字", "商品", "门店", "客户", "地区"))
+    if not wants_name:
+        return False
+    columns = set(rows[0])
+    has_id = any(column.endswith("_id") or column == "id" for column in columns)
+    has_name = any(column.endswith("_name") or "名称" in column or "名字" in column for column in columns)
+    return has_id and not has_name
 ```
 
 - [ ] **Step 4: Add trigger node**
@@ -686,7 +738,7 @@ Do not generate SQL.
 Output one JSON object only.
 
 Allowed next_action values:
-accept, regenerate_sql, retry_retrieval, ask_user, explain_no_data, escalate
+accept_result, regenerate_sql, retry_retrieval, ask_clarification, explain_no_data, escalate
 
 Input:
 Original query:
@@ -755,13 +807,11 @@ from __future__ import annotations
 
 import yaml
 
-from langchain_core.output_parsers import JsonOutputParser
 from langchain_core.prompts import PromptTemplate
 from langchain_openai import ChatOpenAI
 from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
-from app.agent.llm import llm
 from app.agent.recovery_types import (
     RecoveryAction,
     validate_large_recovery_plan,
@@ -771,20 +821,34 @@ from app.agent.state import DataAgentState
 from app.conf.app_config import app_config
 from app.core.log import logger
 from app.prompt.prompt_loader import load_prompt
+from app.runtime.query_preflight import OllamaPreflightModel, _strip_json_fences
+
+
+class LocalRecoveryObserverChain:
+    def __init__(self) -> None:
+        self.prompt = PromptTemplate(
+            template=load_prompt("recovery_observer"),
+            input_variables=[
+                "query",
+                "recovery_reason",
+                "retrieval_prompt_context",
+                "current_sql",
+                "sql_execution_result",
+            ],
+        )
+        self.model = OllamaPreflightModel(
+            model_name=app_config.recovery.local_model_name,
+            base_url=app_config.recovery.local_base_url,
+        )
+
+    async def ainvoke(self, payload):
+        rendered = self.prompt.format(**payload)
+        raw = await self.model.ainvoke(rendered)
+        return yaml.safe_load(_strip_json_fences(raw))
 
 
 def _build_local_observer_chain():
-    prompt = PromptTemplate(
-        template=load_prompt("recovery_observer"),
-        input_variables=[
-            "query",
-            "recovery_reason",
-            "retrieval_prompt_context",
-            "current_sql",
-            "sql_execution_result",
-        ],
-    )
-    return prompt | llm | JsonOutputParser()
+    return LocalRecoveryObserverChain()
 
 
 def _build_large_planner_chain():
@@ -919,6 +983,11 @@ def test_prepare_recovery_retrieval_sets_active_query_and_history():
         "recovery_attempt_count": 0,
         "recovery_history": [],
         "current_sql": "select sum(order_amount) from fact_order",
+        "retrieval_selection_result": {"selected_filters": [{"entity_name": "old"}]},
+        "metric_candidates": [{"entity_name": "old metric"}],
+        "column_candidates": [{"entity_name": "old column"}],
+        "value_candidates": [{"entity_name": "old value"}],
+        "table_candidates": [{"entity_name": "old table"}],
     }
 
     result = asyncio.run(prepare_recovery_retrieval(state, _Runtime()))
@@ -927,6 +996,10 @@ def test_prepare_recovery_retrieval_sets_active_query_and_history():
     assert result["recovery_attempt_count"] == 1
     assert result["recovery_status"] == "retried"
     assert result["recovery_history"][0]["action"] == "retry_retrieval"
+    assert result["retrieval_selection_result"]["selected_filters"] == []
+    assert result["metric_candidates"] == []
+    assert result["column_candidates"] == []
+    assert result["value_candidates"] == []
 ```
 
 - [ ] **Step 2: Run test and verify it fails**
@@ -983,9 +1056,44 @@ async def prepare_recovery_retrieval(state: DataAgentState, runtime: Runtime[Dat
     return {
         "active_query": retrieval_query,
         "keywords": [],
+        "retrieved_column_infos": [],
+        "retrieved_metric_infos": [],
+        "retrieved_value_infos": [],
+        "recalled_column_hits": [],
+        "recalled_metric_hits": [],
+        "recalled_value_hits": [],
+        "metric_candidates": [],
+        "column_candidates": [],
+        "value_candidates": [],
+        "table_candidates": [],
+        "retrieval_selection_result": {
+            "selected_metrics": [],
+            "selected_dimensions": [],
+            "selected_filters": [],
+            "selected_tables": [],
+            "dropped_candidates": [],
+            "selection_summary": {},
+            "prompt_context": "",
+        },
+        "retrieval_prompt_context": "",
+        "table_infos": [],
+        "metric_infos": [],
         "recovery_attempt_count": attempt,
         "recovery_status": "retried",
         "recovery_history": history,
+        "sql": "",
+        "generated_sql": "",
+        "current_sql": "",
+        "sql_validation_result": {},
+        "sql_execution_result": {},
+        "sql_classifier_result": {},
+        "sql_failure_class": None,
+        "sql_failure_detail": None,
+        "sql_repair_count": 0,
+        "sql_repair_history": [],
+        "final_sql": "",
+        "final_sql_status": "",
+        "sql_stopped_reason": None,
     }
 ```
 
@@ -1028,7 +1136,136 @@ git commit -m "feat: prepare controlled recovery re-retrieval"
 
 ---
 
-## Task 6: Finalize Recovery Messages
+## Task 6: Feed Recovery Context Into SQL Generation
+
+**Files:**
+- Modify: `app/agent/nodes/generate_sql.py`
+- Modify: `prompts/generate_sql.prompt`
+- Modify: `tests/agent/test_recovery_nodes.py`
+
+- [ ] **Step 1: Write failing prompt-payload test**
+
+Append to `tests/agent/test_recovery_nodes.py`:
+
+```python
+from unittest.mock import patch
+
+from app.agent.nodes.generate_sql import generate_sql
+
+
+def test_generate_sql_receives_recovery_context_when_present():
+    state = {
+        "query": "Lays chips sales",
+        "table_infos": [],
+        "metric_infos": [],
+        "retrieval_prompt_context": "Resolved Filters:\n- product_name = Lays Original Chips",
+        "recovery_diagnosis": {"diagnosis": "Previous SQL missed product_name join."},
+        "recovery_avoid": {"wrong_fields": ["fact_order.product_name"], "wrong_tables": [], "wrong_values": []},
+        "recovery_plan": {"action": "regenerate_sql"},
+        "date_info": {"date": "2026-07-06", "weekday": "Monday", "quarter": "Q3"},
+        "db_info": {"dialect": "mysql", "version": "8.0"},
+    }
+    captured = {}
+
+    class _Chain:
+        async def ainvoke(self, payload):
+            captured.update(payload)
+            return "select 1"
+
+    async def _run():
+        with patch("app.agent.nodes.generate_sql.load_prompt", return_value="{recovery_context}\n{query}"), patch(
+            "app.agent.nodes.generate_sql.StrOutputParser"
+        ) as parser_mock, patch("app.agent.nodes.generate_sql.PromptTemplate") as prompt_mock:
+            parser_mock.return_value = object()
+            prompt_mock.return_value.__or__.return_value.__or__.return_value = _Chain()
+            return await generate_sql(state, _Runtime())
+
+    asyncio.run(_run())
+
+    assert "Previous SQL missed product_name join" in captured["recovery_context"]
+    assert "fact_order.product_name" in captured["recovery_context"]
+```
+
+- [ ] **Step 2: Run test and verify it fails**
+
+Run:
+
+```bash
+uv run pytest tests/agent/test_recovery_nodes.py::test_generate_sql_receives_recovery_context_when_present -q
+```
+
+Expected: fails because `generate_sql` does not pass `recovery_context`.
+
+- [ ] **Step 3: Add recovery context rendering in `generate_sql.py`**
+
+In `app/agent/nodes/generate_sql.py`, add:
+
+```python
+def _build_recovery_context(state: DataAgentState) -> str:
+    if not (state.get("recovery_diagnosis") or state.get("recovery_avoid") or state.get("recovery_plan")):
+        return "none"
+    return yaml.dump(
+        {
+            "diagnosis": state.get("recovery_diagnosis", {}),
+            "avoid": state.get("recovery_avoid", {}),
+            "plan": state.get("recovery_plan", {}),
+            "attempt_count": state.get("recovery_attempt_count", 0),
+        },
+        allow_unicode=True,
+        sort_keys=False,
+    )
+```
+
+Add `"recovery_context"` to the prompt input variables and payload:
+
+```python
+            input_variables=[
+                "table_infos",
+                "metric_infos",
+                "retrieval_prompt_context",
+                "recovery_context",
+                "date_info",
+                "db_info",
+                "query",
+            ],
+```
+
+```python
+                "recovery_context": _build_recovery_context(state),
+```
+
+- [ ] **Step 4: Update SQL generation prompt**
+
+In `prompts/generate_sql.prompt`, add this block after retrieval context:
+
+```text
+Recovery context:
+{recovery_context}
+
+If recovery context contains wrong_fields or wrong_tables, do not use those identifiers again.
+If recovery context contains a diagnosis, preserve the original user intent while fixing the diagnosed issue.
+```
+
+- [ ] **Step 5: Run recovery-context test**
+
+Run:
+
+```bash
+uv run pytest tests/agent/test_recovery_nodes.py::test_generate_sql_receives_recovery_context_when_present -q
+```
+
+Expected: pass.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add app/agent/nodes/generate_sql.py prompts/generate_sql.prompt tests/agent/test_recovery_nodes.py
+git commit -m "feat: pass recovery context into sql generation"
+```
+
+---
+
+## Task 7: Finalize Recovery Messages
 
 **Files:**
 - Create: `app/agent/nodes/finalize_recovery.py`
@@ -1103,13 +1340,13 @@ async def finalize_recovery(state: DataAgentState, runtime: Runtime[DataAgentCon
     action = state.get("recovery_action")
     message = state.get("recovery_final_message") or "当前查询结果异常，且无法安全自动恢复。"
 
-    if action in {"ask_clarification", "ask_user"}:
+    if action == "ask_clarification":
         status = "asked_user"
         row = {"kind": "clarification", "message": message, "reason": state.get("recovery_reason")}
     elif action == "explain_no_data":
         status = "explained_no_data"
         row = {"kind": "no_data", "message": message, "reason": state.get("recovery_reason")}
-    elif action in {"accept", "accept_result"}:
+    elif action == "accept_result":
         status = "succeeded"
         writer({"type": "progress", "step": step, "status": "success"})
         return {"recovery_status": status}
@@ -1117,6 +1354,9 @@ async def finalize_recovery(state: DataAgentState, runtime: Runtime[DataAgentCon
         status = "stopped"
         row = {"kind": "recovery_stopped", "message": message, "reason": state.get("recovery_reason")}
 
+    # Recovery messages reuse the existing SQL result envelope so runtime,
+    # service, API, and frontend contracts remain stable. These rows are
+    # user-facing recovery payloads, not physical database rows.
     writer({"type": "progress", "step": step, "status": "success"})
     return {
         "recovery_status": status,
@@ -1150,7 +1390,7 @@ git commit -m "feat: finalize recovery messages"
 
 ---
 
-## Task 7: Wire Recovery Into The Graph
+## Task 8: Wire Recovery Into The Graph
 
 **Files:**
 - Modify: `app/agent/graph.py`
@@ -1229,9 +1469,7 @@ graph_builder.add_conditional_edges(
     path_map={
         "retry_retrieval": "prepare_recovery_retrieval",
         "regenerate_sql": "generate_sql",
-        "accept": "finalize_recovery",
         "accept_result": "finalize_recovery",
-        "ask_user": "finalize_recovery",
         "ask_clarification": "finalize_recovery",
         "explain_no_data": "finalize_recovery",
         "stop": "finalize_recovery",
@@ -1282,7 +1520,7 @@ git commit -m "feat: wire controlled recovery into graph"
 
 ---
 
-## Task 8: Add Graph Behavior Tests For Bounded Recovery
+## Task 9: Add Graph Behavior Tests For Bounded Recovery
 
 **Files:**
 - Modify: `tests/agent/test_recovery_graph.py`
@@ -1371,7 +1609,7 @@ git commit -m "test: cover bounded recovery graph behavior"
 
 ---
 
-## Task 9: Add Runtime And Service Contract Coverage
+## Task 10: Add Runtime And Service Contract Coverage
 
 **Files:**
 - Modify: `tests/runtime/test_query_runtime.py`
@@ -1416,17 +1654,69 @@ async def test_query_runtime_normal_success_still_emits_result_and_completed():
     assert chunks[1]["payload"] == {}
 ```
 
-- [ ] **Step 2: Add service/API test for recovery message payload**
+- [ ] **Step 2: Add service test for recovery message payload**
 
-In service/API tests, add one fixture where the graph emits:
+In `tests/services/test_query_service.py`, add:
 
 ```python
-{"type": "result", "payload": {"data": [{"kind": "no_data", "message": "No rows match the current filters."}]}}
+def test_query_service_forwards_recovery_no_data_result():
+    runtime = FakeRuntime(
+        chunks=[
+            {
+                "event_id": "evt-recovery",
+                "type": "result",
+                "source": "query_runtime",
+                "timestamp": "2026-07-06T00:00:00+00:00",
+                "payload": {
+                    "data": [
+                        {
+                            "kind": "no_data",
+                            "message": "No rows match the current filters.",
+                        }
+                    ]
+                },
+            }
+        ]
+    )
+    service = QueryService(runtime=runtime)
+
+    async def collect():
+        return [message async for message in service.query("sales by region")]
+
+    messages = asyncio.run(collect())
+
+    assert '"type": "result"' in messages[0]
+    assert '"kind": "no_data"' in messages[0]
+    assert '"message": "No rows match the current filters."' in messages[0]
 ```
 
-Assert the service forwards it unchanged. This locks that recovery explanations use the existing result envelope.
+- [ ] **Step 3: Add API route test for recovery message payload**
 
-- [ ] **Step 3: Run runtime/service/API tests**
+In `tests/api/test_query_route.py`, add:
+
+```python
+def test_query_route_streams_recovery_no_data_result():
+    fake_service = FakeQueryService(
+        messages=[
+            'data: {"event_id": "evt-recovery", "type": "result", "source": "query_runtime", "timestamp": "2026-07-06T00:00:00+00:00", "payload": {"data": [{"kind": "no_data", "message": "No rows match the current filters."}]}}\n\n',
+        ]
+    )
+    app.dependency_overrides[get_query_service] = lambda: fake_service
+
+    try:
+        client = TestClient(app)
+        response = client.post("/api/query", json={"query": "sales by region"})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert '"kind": "no_data"' in response.text
+    assert '"message": "No rows match the current filters."' in response.text
+    assert fake_service.queries == ["sales by region"]
+```
+
+- [ ] **Step 4: Run runtime/service/API tests**
 
 Run:
 
@@ -1436,7 +1726,7 @@ uv run pytest tests/runtime/test_query_runtime.py tests/services/test_query_serv
 
 Expected: pass.
 
-- [ ] **Step 4: Commit**
+- [ ] **Step 5: Commit**
 
 ```bash
 git add tests/runtime/test_query_runtime.py tests/services/test_query_service.py tests/api/test_query_route.py
@@ -1445,7 +1735,7 @@ git commit -m "test: preserve runtime contracts for recovery results"
 
 ---
 
-## Task 10: Final Verification And Manual Smoke
+## Task 11: Final Verification And Manual Smoke
 
 **Files:**
 - No required code changes.
@@ -1537,13 +1827,14 @@ If no files changed, do not create an empty commit.
 ## Self-Review Checklist
 
 - Spec coverage:
-  - Trigger layer: Tasks 3 and 7.
+  - Trigger layer: Tasks 3 and 8.
   - Local observer and large fallback: Task 4.
-  - Controlled re-retrieval: Tasks 5 and 7.
-  - Clarification/no-data finalization: Task 6.
+  - Controlled re-retrieval: Tasks 5 and 8.
+  - SQL regeneration recovery context: Task 6.
+  - Clarification/no-data finalization: Task 7.
   - State/config: Tasks 1 and 2.
-  - Bounded attempts: Tasks 3, 7, and 8.
-  - Testing and verification: Tasks 8, 9, and 10.
+  - Bounded attempts: Tasks 3, 8, and 9.
+  - Testing and verification: Tasks 9, 10, and 11.
 - Scope:
   - This plan does not implement full ReAct, long-term memory, fine-tuning, or global retrieval-policy redesign.
 - Risk control:

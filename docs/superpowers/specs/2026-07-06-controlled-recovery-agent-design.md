@@ -189,7 +189,7 @@ Recommended output:
   "issue_type": "none | empty_result | too_few_rows | bad_column | missing_join | wrong_sort | sql_error | retrieval_miss | unclear_intent | no_data | unknown",
   "severity": "low | medium | high",
   "confidence": 0.0,
-  "next_action": "accept | regenerate_sql | retry_retrieval | ask_user | explain_no_data | escalate",
+  "next_action": "accept_result | regenerate_sql | retry_retrieval | ask_clarification | explain_no_data | escalate",
   "reason": "",
   "repair_hint": ""
 }
@@ -711,3 +711,41 @@ answer, ask, or explain safely
 
 That is the next meaningful step toward a stronger agent without sacrificing the
 stability of the current workflow.
+
+## Implementation Decisions After Plan Review
+
+The first implementation should make three concrete choices to keep recovery
+bounded and testable.
+
+1. Re-retrieval uses a fresh second-pass retrieval state.
+
+   The recovery branch should clear stale recall outputs, candidates, retrieval
+   selection result, filtered table/metric context, and SQL repair state before
+   re-entering recall with `recovery_retrieval_query`. The original first-pass
+   context remains available through `recovery_history` and the planner input,
+   but it should not silently mix with second-pass selection state in version 1.
+
+2. The local observer must use the configured local model.
+
+   The cheap observer layer should use `recovery.local_model_name` and
+   `recovery.local_base_url`, reusing the local Ollama-style integration already
+   used by preflight. It should not accidentally call the primary hosted LLM,
+   because that would defeat the cost-control purpose of the observer cascade.
+
+3. Recovery actions use one canonical action space.
+
+   Both the local observer and the larger recovery planner should route through:
+
+   ```text
+   accept_result
+   regenerate_sql
+   retry_retrieval
+   ask_clarification
+   explain_no_data
+   escalate
+   stop
+   ```
+
+   The local observer may emit `escalate`; the large planner should not. Avoid
+   parallel aliases such as `accept`/`accept_result` or
+   `ask_user`/`ask_clarification`.

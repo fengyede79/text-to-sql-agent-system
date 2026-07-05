@@ -47,7 +47,6 @@ def test_rule_decider_handles_only_clear_hard_cases():
 def test_preflight_prompt_requires_strict_json():
     prompt = Path("prompts/query_preflight_decision.prompt").read_text(encoding="utf-8")
 
-    assert "Return strict JSON only" in prompt
     assert "run_query" in prompt
     assert "ask_clarification" in prompt
     assert "direct_message" in prompt

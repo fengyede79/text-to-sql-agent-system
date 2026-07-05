@@ -17,26 +17,26 @@ Decision order:
 5. Otherwise choose `stop`.
 
 Required JSON schema:
-{
+{{
   "action": "accept" | "accept_result" | "regenerate_sql" | "retry_retrieval" | "ask_user" | "ask_clarification" | "explain_no_data" | "escalate" | "stop",
   "diagnosis": "short diagnosis",
   "confidence": 0.0-1.0,
   "retrieval_query": "required if action is retry_retrieval",
-  "target_slots": {
+  "target_slots": {{
     "metrics": [],
     "filters": [],
     "dimensions": [],
     "time_range": null,
     "region": null
-  },
-  "avoid": {
+  }},
+  "avoid": {{
     "wrong_fields": [],
     "wrong_tables": [],
     "wrong_values": []
-  },
+  }},
   "sql": "required if action is regenerate_sql",
   "user_message": "required if action is ask_clarification, ask_user, or explain_no_data"
-}
+}}
 
 User query: {query}
 Recovery reason: {recovery_reason}

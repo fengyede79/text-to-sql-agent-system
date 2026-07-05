@@ -14,8 +14,8 @@ from app.conf.app_config import app_config
 from app.core.log import logger
 from app.prompt.prompt_loader import load_prompt
 
-_LOCAL_OBSERVER_PROMPT = "recovery_local_observer.prompt"
-_LARGE_PLANNER_PROMPT = "recovery.large_fallback_planner.prompt"
+_LOCAL_OBSERVER_PROMPT = "recovery_local_observer"
+_LARGE_PLANNER_PROMPT = "recovery_large_fallback_planner"
 
 
 def _build_local_observer_chain():

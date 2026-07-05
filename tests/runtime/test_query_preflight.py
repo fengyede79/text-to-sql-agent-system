@@ -305,3 +305,69 @@ def test_default_preflight_decider_can_be_built_from_config():
         decider = build_default_preflight_decider()
 
     assert isinstance(decider, HybridQueryPreflightDecider)
+
+
+def test_semantic_decider_uses_fallback_when_small_model_conflicts_with_negative_signal():
+    small_llm = FakeAsyncLLM([
+        _decision_json(
+            action="run_query",
+            intent="data_query",
+            confidence=0.95,
+            normalized_query="\u4f60\u662f\u8c01\uff1f",
+            reason="business_data_query",
+        )
+    ])
+    fallback_llm = FakeAsyncLLM([
+        _decision_json(
+            action="direct_message",
+            intent="chitchat",
+            confidence=0.94,
+            message="\u6211\u662f\u7ecf\u8425\u6570\u636e\u67e5\u8be2\u52a9\u624b\u3002",
+            normalized_query="\u4f60\u662f\u8c01\uff1f",
+            reason="identity_query",
+        )
+    ])
+    decider = SemanticQueryPreflightDecider(
+        small_llm=small_llm,
+        fallback_llm=fallback_llm,
+        confidence_threshold=0.75,
+    )
+
+    decision = asyncio.run(decider.decide("\u4f60\u662f\u8c01\uff1f"))
+
+    assert decision["action"] == "direct_message"
+    assert decision["reason"] == "identity_query"
+    assert len(fallback_llm.calls) == 1
+
+
+def test_semantic_decider_uses_fallback_when_small_model_conflicts_with_positive_signal():
+    small_llm = FakeAsyncLLM([
+        _decision_json(
+            action="direct_message",
+            intent="chitchat",
+            confidence=0.96,
+            message="\u4f60\u597d",
+            normalized_query="\u4e0a\u4e2a\u6708\u534e\u5317\u9500\u552e\u989d\u662f\u591a\u5c11\uff1f",
+            reason="greeting",
+        )
+    ])
+    fallback_llm = FakeAsyncLLM([
+        _decision_json(
+            action="run_query",
+            intent="data_query",
+            confidence=0.91,
+            normalized_query="\u4e0a\u4e2a\u6708\u534e\u5317\u9500\u552e\u989d\u662f\u591a\u5c11\uff1f",
+            reason="business_data_query",
+        )
+    ])
+    decider = SemanticQueryPreflightDecider(
+        small_llm=small_llm,
+        fallback_llm=fallback_llm,
+        confidence_threshold=0.75,
+    )
+
+    decision = asyncio.run(decider.decide("\u4e0a\u4e2a\u6708\u534e\u5317\u9500\u552e\u989d\u662f\u591a\u5c11\uff1f"))
+
+    assert decision["action"] == "run_query"
+    assert decision["reason"] == "business_data_query"
+    assert len(fallback_llm.calls) == 1

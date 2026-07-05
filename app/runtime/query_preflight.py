@@ -248,8 +248,14 @@ class SemanticQueryPreflightDecider:
 
     async def decide(self, query: str) -> QueryPreflightDecision:
         small_decision = await self._try_model(self.small_llm, query=query)
-        if small_decision is not None and small_decision["confidence"] >= self.confidence_threshold:
-            return small_decision
+        if small_decision is not None:
+            reliable, _reason = is_reliable_semantic_decision(
+                small_decision,
+                original_query=query,
+                confidence_threshold=self.confidence_threshold,
+            )
+            if reliable:
+                return small_decision
 
         fallback_decision = await self._try_model(self.fallback_llm, query=query)
         if fallback_decision is not None:
@@ -268,6 +274,79 @@ class SemanticQueryPreflightDecider:
             return parse_preflight_decision(_extract_content(response), original_query=query)
         except Exception:
             return None
+
+
+POSITIVE_DATA_QUERY_SIGNALS = {
+    "查",
+    "看",
+    "统计",
+    "分析",
+    "销售额",
+    "销售",
+    "订单",
+    "门店",
+    "客户",
+    "商品",
+    "地区",
+    "同比",
+    "环比",
+    "趋势",
+    "最近",
+    "上个月",
+    "多少",
+    "排名",
+}
+
+NEGATIVE_NON_QUERY_SIGNALS = {
+    "你是谁",
+    "你能做什么",
+    "你可以做什么",
+    "介绍一下你自己",
+    "你好",
+    "谢谢",
+    "写一首诗",
+    "讲个笑话",
+    "天气",
+    "新闻",
+    "who are you",
+    "what can you do",
+}
+
+
+def has_positive_data_signal(query: str) -> bool:
+    lowered = query.lower()
+    return any(marker in lowered for marker in POSITIVE_DATA_QUERY_SIGNALS)
+
+
+def has_negative_non_query_signal(query: str) -> bool:
+    lowered = query.lower()
+    return any(marker in lowered for marker in NEGATIVE_NON_QUERY_SIGNALS)
+
+
+def is_reliable_semantic_decision(
+    decision: QueryPreflightDecision,
+    *,
+    original_query: str,
+    confidence_threshold: float,
+) -> tuple[bool, str]:
+    if decision["confidence"] < confidence_threshold:
+        return False, "fallback_low_confidence"
+
+    positive_signal = has_positive_data_signal(original_query)
+    negative_signal = has_negative_non_query_signal(original_query)
+
+    if decision["action"] == "run_query" and negative_signal and not positive_signal:
+        return False, "fallback_signal_conflict"
+
+    if decision["action"] == "direct_message" and positive_signal and not negative_signal:
+        return False, "fallback_signal_conflict"
+
+    if decision["action"] == "ask_clarification" and not (
+        decision["message"] or decision["clarification_questions"] or decision["missing_slots"]
+    ):
+        return False, "fallback_clarification_quality"
+
+    return True, "semantic_decision"
 
 
 class OllamaPreflightModel:

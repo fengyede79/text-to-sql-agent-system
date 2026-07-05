@@ -66,6 +66,7 @@ async def correct_sql(state: DataAgentState, runtime: Runtime[DataAgentContext])
             input_variables=[
                 "table_infos",
                 "metric_infos",
+                "retrieval_prompt_context",
                 "date_info",
                 "db_info",
                 "query",
@@ -84,6 +85,7 @@ async def correct_sql(state: DataAgentState, runtime: Runtime[DataAgentContext])
                 "metric_infos": yaml.dump(
                     metric_infos, allow_unicode=True, sort_keys=False
                 ),
+                "retrieval_prompt_context": state.get("retrieval_prompt_context", ""),
                 "date_info": yaml.dump(date_info, allow_unicode=True, sort_keys=False),
                 "db_info": yaml.dump(db_info, allow_unicode=True, sort_keys=False),
                 "query": query,

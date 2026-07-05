@@ -232,6 +232,50 @@ def test_correct_sql_records_repair_attempt_and_updates_current_sql():
     assert result["sql_repair_history"][0]["failure_class"] == "identifier_error"
 
 
+def test_correct_sql_receives_retrieval_prompt_context():
+    state = {
+        "query": "Lays sales",
+        "table_infos": [],
+        "metric_infos": [],
+        "retrieval_prompt_context": "Resolved Filters:\n- product_name = Lays Original Chips 150g",
+        "date_info": {"date": "2026-07-05", "weekday": "Sunday", "quarter": "Q3"},
+        "db_info": {"dialect": "mysql", "version": "8.0"},
+        "sql": "select sum(order_amount) from fact_order where product_name = 'Lays'",
+        "current_sql": "select sum(order_amount) from fact_order where product_name = 'Lays'",
+        "error": "Unknown column 'product_name'",
+        "sql_failure_detail": "Unknown column 'product_name'",
+        "sql_failure_class": "identifier_error",
+        "sql_classifier_result": {
+            "retryable": True,
+            "classifier_summary": "identifier_lookup_failed",
+        },
+        "sql_repair_count": 0,
+        "sql_repair_history": [],
+    }
+    captured = {}
+
+    async def _run():
+        with patch(
+            "app.agent.nodes.correct_sql.load_prompt",
+            return_value="{retrieval_prompt_context}\n{sql}\n{error}",
+        ), patch("app.agent.nodes.correct_sql.StrOutputParser") as parser_mock, patch(
+            "app.agent.nodes.correct_sql.PromptTemplate"
+        ) as prompt_mock:
+            parser_mock.return_value = object()
+
+            class _Chain:
+                async def ainvoke(self, payload):
+                    captured.update(payload)
+                    return "select 1"
+
+            prompt_mock.return_value.__or__.return_value.__or__.return_value = _Chain()
+            return await correct_sql(state, _Runtime())
+
+    asyncio.run(_run())
+
+    assert captured["retrieval_prompt_context"] == state["retrieval_prompt_context"]
+
+
 from app.agent.graph import graph
 from unittest.mock import AsyncMock, MagicMock
 

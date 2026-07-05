@@ -47,6 +47,21 @@ class RuleBasedQueryPreflightDecider:
     """Cheap hard-case filter before semantic routing."""
 
     _GREETINGS = {"hi", "hello", "hey", "你好", "您好", "谢谢", "谢了", "thanks", "thank you", "再见"}
+    _IDENTITY_MARKERS = {
+        "你是谁",
+        "你是谁？",
+        "你是什么",
+        "你是干什么的",
+        "介绍一下你自己",
+        "who are you",
+    }
+    _CAPABILITY_MARKERS = {
+        "你能做什么",
+        "你可以做什么",
+        "你会做什么",
+        "你有什么功能",
+        "what can you do",
+    }
     _VAGUE_QUERIES = {"看一下", "查一下", "分析一下", "帮我看看", "看看", "查查"}
     _NON_DATA_MARKERS = {"写一首诗", "讲个笑话", "写代码", "生成图片", "天气", "新闻", "poem", "joke", "weather"}
 
@@ -76,6 +91,30 @@ class RuleBasedQueryPreflightDecider:
                 missing_slots=[],
                 normalized_query=normalized_query,
                 reason="chitchat",
+            )
+
+        if any(marker in lowered for marker in self._IDENTITY_MARKERS):
+            return QueryPreflightDecision(
+                action="direct_message",
+                intent="chitchat",
+                confidence=0.98,
+                message="我是一个经营数据查询助手，可以帮你把业务问题转成 SQL 查询并返回结果。",
+                clarification_questions=[],
+                missing_slots=[],
+                normalized_query=normalized_query,
+                reason="identity_query",
+            )
+
+        if any(marker in lowered for marker in self._CAPABILITY_MARKERS):
+            return QueryPreflightDecision(
+                action="direct_message",
+                intent="guidance",
+                confidence=0.98,
+                message="我可以帮你查询经营数据，比如销售额、订单量、门店表现、地区趋势、同比环比等问题。",
+                clarification_questions=[],
+                missing_slots=[],
+                normalized_query=normalized_query,
+                reason="capability_query",
             )
 
         if lowered in self._VAGUE_QUERIES:

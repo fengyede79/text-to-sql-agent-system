@@ -28,6 +28,17 @@ def test_rule_decider_handles_only_clear_hard_cases():
     assert asyncio.run(decider.decide("看一下"))["action"] == "ask_clarification"
     assert asyncio.run(decider.decide("帮我写一首诗"))["action"] == "direct_message"
 
+    # identity / capability routing
+    identity_decision = asyncio.run(decider.decide("\u4f60\u662f\u8c01\uff1f"))
+    assert identity_decision["action"] == "direct_message"
+    assert identity_decision["intent"] == "chitchat"
+    assert identity_decision["reason"] == "identity_query"
+
+    capability_decision = asyncio.run(decider.decide("\u4f60\u80fd\u505a\u4ec0\u4e48\uff1f"))
+    assert capability_decision["action"] == "direct_message"
+    assert capability_decision["intent"] == "guidance"
+    assert capability_decision["reason"] == "capability_query"
+
     default_decision = asyncio.run(decider.decide("最近感觉销售不太好，帮我看看哪里有问题"))
     assert default_decision["action"] == "run_query"
     assert default_decision["reason"] == "default_allow_semantic_check"

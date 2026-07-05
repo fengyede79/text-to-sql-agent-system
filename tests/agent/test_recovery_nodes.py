@@ -141,3 +141,39 @@ def test_prepare_recovery_retrieval_clears_old_candidates_and_sets_active_query(
     assert result["metric_candidates"] == []
     assert result["value_candidates"] == []
     assert result["table_candidates"] == []
+
+
+from app.agent.nodes.finalize_recovery import finalize_recovery
+
+
+def test_finalize_recovery_explains_no_data():
+    state = {
+        "query": "Lays chips sales",
+        "recovery_triggered": True,
+        "recovery_action": "explain_no_data",
+        "recovery_plan": {"user_message": "No sales data found for Lays chips in the current period."},
+        "recovery_attempt_count": 1,
+        "recovery_reason": "empty_result",
+    }
+
+    result = asyncio.run(finalize_recovery(state, _Runtime()))
+
+    assert result["recovery_status"] == "finalized"
+    assert result["recovery_final_message"] == "No sales data found for Lays chips in the current period."
+    assert result["error"] == ""
+
+
+def test_finalize_recovery_falls_back_when_no_user_message():
+    state = {
+        "query": "Lays chips sales",
+        "recovery_triggered": True,
+        "recovery_action": "stop",
+        "recovery_plan": {},
+        "recovery_attempt_count": 1,
+        "recovery_reason": "empty_result",
+    }
+
+    result = asyncio.run(finalize_recovery(state, _Runtime()))
+
+    assert result["recovery_status"] == "finalized"
+    assert "No data" in result["recovery_final_message"]

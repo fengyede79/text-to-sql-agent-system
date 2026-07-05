@@ -1,0 +1,41 @@
+from langgraph.runtime import Runtime
+
+from app.agent.context import DataAgentContext
+from app.agent.state import DataAgentState
+from app.core.log import logger
+
+
+async def finalize_recovery(state: DataAgentState, runtime: Runtime[DataAgentContext]):
+    writer = runtime.stream_writer
+    step = "终结恢复结果"
+    writer({"type": "progress", "step": step, "status": "running"})
+
+    plan = state.get("recovery_plan", {}) or {}
+    user_message = plan.get("user_message", "") or ""
+
+    if not user_message:
+        action = state.get("recovery_action", "")
+        reason = state.get("recovery_reason", "")
+        if action == "explain_no_data":
+            user_message = "No data found for the current query. Please check your filters or time range."
+        elif action == "ask_clarification":
+            user_message = "Your query is ambiguous. Please clarify what you are looking for."
+        else:
+            user_message = "No data available after recovery attempt."
+
+    history = state.get("recovery_history", []) or []
+    history.append({
+        "attempt": state.get("recovery_attempt_count", 0),
+        "action": state.get("recovery_action", ""),
+        "reason": state.get("recovery_reason", ""),
+    })
+
+    logger.info(f"recovery finalized: action={state.get('recovery_action')}, message={user_message[:50]}")
+    writer({"type": "progress", "step": step, "status": "success"})
+
+    return {
+        "recovery_status": "finalized",
+        "recovery_final_message": user_message,
+        "recovery_history": history,
+        "error": "",
+    }

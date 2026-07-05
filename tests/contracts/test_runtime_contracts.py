@@ -292,3 +292,30 @@ def test_data_agent_state_has_sql_correction_fields():
     }
 
     assert required_keys.issubset(set(DataAgentState.__annotations__.keys()))
+
+
+# ---------------------------------------------------------------------------
+# DataAgentState recovery contract
+# ---------------------------------------------------------------------------
+
+
+def test_data_agent_state_has_recovery_fields():
+    required_keys = {
+        "active_query",
+        "recovery_triggered",
+        "recovery_reason",
+        "recovery_attempt_count",
+        "recovery_max_attempts",
+        "recovery_status",
+        "recovery_diagnosis",
+        "recovery_action",
+        "recovery_plan",
+        "recovery_retrieval_query",
+        "recovery_target_slots",
+        "recovery_avoid",
+        "recovery_history",
+        "recovery_final_message",
+        "recovery_source",
+    }
+
+    assert required_keys.issubset(set(DataAgentState.__annotations__.keys()))

@@ -178,3 +178,20 @@ class DataAgentState(TypedDict):
     sql_correction_summary: dict[str, Any]  # 校正总结
 
     error: str  # 校验SQL时出现的错误信息（兼容旧字段）
+
+    # Recovery Agent 状态字段
+    active_query: str  # 二次召回时使用的检索查询
+    recovery_triggered: bool
+    recovery_reason: str | None
+    recovery_attempt_count: int
+    recovery_max_attempts: int
+    recovery_status: str
+    recovery_diagnosis: dict[str, Any]
+    recovery_action: str | None
+    recovery_plan: dict[str, Any]
+    recovery_retrieval_query: str | None
+    recovery_target_slots: dict[str, Any]
+    recovery_avoid: dict[str, Any]
+    recovery_history: list[dict[str, Any]]
+    recovery_final_message: str | None
+    recovery_source: str | None

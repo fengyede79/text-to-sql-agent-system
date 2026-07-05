@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from typing import Any, Literal, Protocol, TypedDict
 
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+
 
 QueryPreflightAction = Literal["run_query", "ask_clarification", "direct_message"]
 QueryPreflightIntent = Literal[
@@ -28,6 +30,55 @@ class QueryPreflightDecision(TypedDict):
 
 class QueryPreflightDecider(Protocol):
     async def decide(self, query: str) -> QueryPreflightDecision: ...
+
+
+class PreflightDecisionModel(BaseModel):
+    action: Literal["run_query", "ask_clarification", "direct_message"]
+    intent: Literal["data_query", "ambiguous_data_query", "guidance", "unsupported", "chitchat"]
+    confidence: float = Field(ge=0.0, le=1.0)
+    message: str | None
+    clarification_questions: list[str] = Field(default_factory=list)
+    missing_slots: list[str] = Field(default_factory=list)
+    normalized_query: str
+    reason: str
+
+    @field_validator("clarification_questions", "missing_slots", mode="before")
+    @classmethod
+    def _coerce_missing_lists(cls, value):
+        if value is None:
+            return []
+        return value
+
+    @model_validator(mode="after")
+    def _validate_action_intent(self):
+        allowed = {
+            "run_query": {"data_query"},
+            "ask_clarification": {"data_query", "ambiguous_data_query"},
+            "direct_message": {"chitchat", "guidance", "unsupported"},
+        }
+        if self.intent not in allowed[self.action]:
+            raise ValueError("action and intent are inconsistent")
+        if self.action == "run_query":
+            self.message = None
+            self.clarification_questions = []
+            self.missing_slots = []
+        if self.action == "ask_clarification" and not (
+            self.message or self.clarification_questions or self.missing_slots
+        ):
+            raise ValueError("clarification response has no useful content")
+        return self
+
+    def to_decision(self) -> QueryPreflightDecision:
+        return QueryPreflightDecision(
+            action=self.action,
+            intent=self.intent,
+            confidence=self.confidence,
+            message=self.message,
+            clarification_questions=self.clarification_questions,
+            missing_slots=self.missing_slots,
+            normalized_query=self.normalized_query,
+            reason=self.reason,
+        )
 
 
 def build_run_query_decision(*, normalized_query: str, reason: str) -> QueryPreflightDecision:
@@ -175,35 +226,15 @@ def _strip_json_fences(raw_content: str) -> str:
 
 
 def parse_preflight_decision(raw_content: str, *, original_query: str) -> QueryPreflightDecision:
-    payload = json.loads(_strip_json_fences(raw_content))
-    action = payload.get("action")
-    intent = payload.get("intent")
-    confidence = float(payload.get("confidence", 0.0))
-
-    if action not in {"run_query", "ask_clarification", "direct_message"}:
-        raise ValueError(f"invalid preflight action: {action}")
-    if intent not in {"data_query", "ambiguous_data_query", "guidance", "unsupported", "chitchat"}:
-        raise ValueError(f"invalid preflight intent: {intent}")
-
-    message = payload.get("message")
-    clarification_questions = payload.get("clarification_questions") or []
-    missing_slots = payload.get("missing_slots") or []
-
-    if action == "run_query":
-        message = None
-        clarification_questions = []
-        missing_slots = []
-
-    return QueryPreflightDecision(
-        action=action,
-        intent=intent,
-        confidence=confidence,
-        message=message,
-        clarification_questions=list(clarification_questions),
-        missing_slots=list(missing_slots),
-        normalized_query=str(payload.get("normalized_query") or original_query),
-        reason=str(payload.get("reason") or "semantic_decision"),
-    )
+    try:
+        payload = json.loads(_strip_json_fences(raw_content))
+        if not payload.get("normalized_query"):
+            payload["normalized_query"] = original_query
+        if not payload.get("reason"):
+            payload["reason"] = "semantic_decision"
+        return PreflightDecisionModel.model_validate(payload).to_decision()
+    except (json.JSONDecodeError, ValidationError, ValueError, TypeError) as exc:
+        raise ValueError(f"preflight validation failed: {exc}") from exc
 
 
 class SemanticQueryPreflightDecider:

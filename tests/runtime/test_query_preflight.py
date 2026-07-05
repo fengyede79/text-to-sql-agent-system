@@ -83,6 +83,14 @@ def _decision_json(**overrides):
         "reason": "missing_metric",
     }
     payload.update(overrides)
+    # auto-fix intent to match action when caller overrides action
+    if "action" in overrides and "intent" not in overrides:
+        action_intent = {
+            "run_query": "data_query",
+            "ask_clarification": "ambiguous_data_query",
+            "direct_message": "chitchat",
+        }
+        payload["intent"] = action_intent.get(overrides["action"], payload["intent"])
     return json.dumps(payload, ensure_ascii=False)
 
 
@@ -94,6 +102,36 @@ def test_preflight_prompt_rendering_preserves_json_schema_braces():
 
     assert '{"action": "run_query"}' in rendered
     assert "最近经营情况怎么样" in rendered
+
+
+def test_parse_preflight_decision_rejects_missing_required_fields():
+    import pytest
+
+    with pytest.raises(ValueError, match="preflight validation failed"):
+        parse_preflight_decision(
+            '{"action": "run_query"}',
+            original_query="sales",
+        )
+
+
+def test_parse_preflight_decision_rejects_invalid_confidence_range():
+    import pytest
+
+    with pytest.raises(ValueError, match="preflight validation failed"):
+        parse_preflight_decision(
+            _decision_json(confidence=1.5),
+            original_query="sales",
+        )
+
+
+def test_parse_preflight_decision_rejects_action_intent_conflict():
+    import pytest
+
+    with pytest.raises(ValueError, match="preflight validation failed"):
+        parse_preflight_decision(
+            _decision_json(action="run_query", intent="chitchat"),
+            original_query="hello",
+        )
 
 
 def test_parse_preflight_decision_accepts_json_fenced_model_output():

@@ -61,3 +61,49 @@ def test_check_recovery_writes_not_triggered_state_for_normal_result():
 
     assert result["recovery_triggered"] is False
     assert result["recovery_status"] == "not_triggered"
+
+
+from unittest.mock import patch
+
+from app.agent.nodes.diagnose_recovery import diagnose_recovery
+
+
+def test_diagnose_recovery_escalates_invalid_local_output_to_large_plan():
+    state = {
+        "query": "Lays chips sales",
+        "recovery_triggered": True,
+        "recovery_reason": "empty_result",
+        "recovery_attempt_count": 0,
+        "sql_execution_result": {"status": "succeeded", "rows": []},
+        "retrieval_prompt_context": "Resolved Filters:\n- none",
+        "current_sql": "select sum(order_amount) from fact_order",
+    }
+    calls = []
+
+    class _Chain:
+        async def ainvoke(self, payload):
+            calls.append(payload)
+            if len(calls) == 1:
+                return {"bad": "payload"}
+            return {
+                "action": "retry_retrieval",
+                "diagnosis": "The first retrieval did not resolve the product.",
+                "confidence": 0.86,
+                "retrieval_query": "Lays chips sales GMV product name",
+                "target_slots": {"metrics": ["GMV"], "filters": ["Lays chips"], "dimensions": [], "time_range": None, "region": None},
+                "avoid": {"wrong_fields": [], "wrong_tables": [], "wrong_values": []},
+                "sql": "",
+                "user_message": "",
+            }
+
+    async def _run():
+        with patch("app.agent.nodes.diagnose_recovery._build_local_observer_chain", return_value=_Chain()), patch(
+            "app.agent.nodes.diagnose_recovery._build_large_planner_chain", return_value=_Chain()
+        ):
+            return await diagnose_recovery(state, _Runtime())
+
+    result = asyncio.run(_run())
+
+    assert result["recovery_action"] == "retry_retrieval"
+    assert result["recovery_source"] == "large_fallback"
+    assert result["recovery_retrieval_query"] == "Lays chips sales GMV product name"

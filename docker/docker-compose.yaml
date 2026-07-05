@@ -3,6 +3,7 @@ services:
     image: mysql:8.0
     container_name: mysql
     restart: unless-stopped
+    mem_limit: 512m
     environment:
       MYSQL_ROOT_PASSWORD: dili123
       MYSQL_USER: didilili
@@ -19,9 +20,11 @@ services:
     build: ./elasticsearch
     container_name: elasticsearch
     restart: unless-stopped
+    mem_limit: 1536m
     environment:
       discovery.type: single-node
       xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms768m -Xmx768m"
     ports:
       - "9200:9200"
     volumes:
@@ -30,6 +33,7 @@ services:
     image: kibana:8.19.10
     container_name: kibana
     restart: unless-stopped
+    mem_limit: 768m
     environment:
       ELASTICSEARCH_HOSTS: http://elasticsearch:9200
     ports:
@@ -41,6 +45,7 @@ services:
     image: qdrant/qdrant:v1.16
     container_name: qdrant
     restart: unless-stopped
+    mem_limit: 512m
     ports:
       - "6333:6333" # HTTP
       - "6334:6334" # gRPC
@@ -52,12 +57,13 @@ services:
     platform: linux/amd64
     container_name: embedding
     restart: unless-stopped
+    mem_limit: 1536m
     ports:
       - "8081:80"
     environment:
       MODEL_ID: /models/bge-large-zh-v1.5
-      MAX_CONCURRENT_REQUESTS: "16"
-      MAX_BATCH_TOKENS: "16384"
+      MAX_CONCURRENT_REQUESTS: "4"
+      MAX_BATCH_TOKENS: "4096"
     volumes:
       - ./embedding/bge-large-zh-v1.5:/models/bge-large-zh-v1.5
 

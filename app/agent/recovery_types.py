@@ -104,3 +104,19 @@ def validate_local_recovery_diagnosis(payload: dict[str, Any]) -> LocalRecoveryD
 
 def validate_large_recovery_plan(payload: dict[str, Any]) -> LargeRecoveryPlan:
     return LargeRecoveryPlan.model_validate(payload)
+
+
+def should_trigger_recovery(state: dict[str, Any]) -> RecoveryTriggerReason | None:
+    if state.get("sql_stopped_reason") == "repeated_non_progress":
+        return RecoveryTriggerReason.REPEATED_NON_PROGRESS
+    if state.get("final_sql_status") == "failed":
+        execution = state.get("sql_execution_result", {})
+        if execution.get("status") == "failed":
+            return RecoveryTriggerReason.SQL_EXECUTION_FAILED
+        return RecoveryTriggerReason.SQL_REPAIR_FAILED
+
+    execution = state.get("sql_execution_result", {})
+    if execution.get("status") == "succeeded" and execution.get("rows") == []:
+        return RecoveryTriggerReason.EMPTY_RESULT
+
+    return None

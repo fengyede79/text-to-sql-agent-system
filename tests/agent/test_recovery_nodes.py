@@ -107,3 +107,37 @@ def test_diagnose_recovery_escalates_invalid_local_output_to_large_plan():
     assert result["recovery_action"] == "retry_retrieval"
     assert result["recovery_source"] == "large_fallback"
     assert result["recovery_retrieval_query"] == "Lays chips sales GMV product name"
+
+
+from app.agent.nodes.prepare_recovery_retrieval import prepare_recovery_retrieval
+
+
+def test_prepare_recovery_retrieval_clears_old_candidates_and_sets_active_query():
+    state = {
+        "query": "Lays chips sales",
+        "keywords": [],
+        "retrieved_column_infos": ["old_col"],
+        "retrieved_metric_infos": ["old_metric"],
+        "retrieved_value_infos": ["old_value"],
+        "column_candidates": ["old_cc"],
+        "metric_candidates": ["old_mc"],
+        "value_candidates": ["old_vc"],
+        "table_candidates": ["old_tc"],
+        "recovery_plan": {
+            "action": "retry_retrieval",
+            "retrieval_query": "Lays chips sales GMV product name",
+            "target_slots": {"metrics": ["GMV"], "filters": ["Lays chips"]},
+        },
+    }
+
+    result = asyncio.run(prepare_recovery_retrieval(state, _Runtime()))
+
+    assert result["active_query"] == "Lays chips sales GMV product name"
+    assert result["keywords"] == ["Lays", "chips", "sales", "GMV", "product", "name"]
+    assert result["retrieved_column_infos"] == []
+    assert result["retrieved_metric_infos"] == []
+    assert result["retrieved_value_infos"] == []
+    assert result["column_candidates"] == []
+    assert result["metric_candidates"] == []
+    assert result["value_candidates"] == []
+    assert result["table_candidates"] == []

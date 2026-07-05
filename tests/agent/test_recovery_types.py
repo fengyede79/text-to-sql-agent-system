@@ -60,3 +60,14 @@ def test_large_recovery_plan_accepts_retry_retrieval_packet():
     assert isinstance(plan, LargeRecoveryPlan)
     assert plan.action == RecoveryAction.RETRY_RETRIEVAL
     assert plan.retrieval_query.startswith("Lays")
+
+
+from app.conf.app_config import app_config
+
+
+def test_recovery_config_has_safe_defaults():
+    assert app_config.recovery.enabled is True
+    assert app_config.recovery.confidence_threshold == 0.75
+    assert app_config.recovery.max_attempts == 1
+    assert app_config.recovery.max_retrieval_attempts == 1
+    assert app_config.recovery.max_sql_regeneration_attempts == 1

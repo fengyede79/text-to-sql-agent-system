@@ -99,6 +99,24 @@ class PreflightConfig:
 
 
 @dataclass
+class RecoveryConfig:
+    """Controlled recovery agent configuration."""
+
+    enabled: bool
+    local_observer_enabled: bool
+    large_fallback_enabled: bool
+    local_model_name: str
+    local_base_url: str
+    fallback_model_name: str
+    confidence_threshold: float
+    max_attempts: int
+    max_retrieval_attempts: int
+    max_sql_regeneration_attempts: int
+    trigger_empty_result: bool
+    trigger_unfriendly_columns: bool
+
+
+@dataclass
 class AppConfig:
     """项目级总配置入口"""
 
@@ -110,6 +128,7 @@ class AppConfig:
     es: ESConfig
     llm: LLMConfig
     preflight: PreflightConfig
+    recovery: RecoveryConfig
 
 
 # 从当前文件位置回到项目根目录，再定位到 conf/app_config.yaml

@@ -49,3 +49,17 @@ preflight:
   local_base_url: http://127.0.0.1:11434
   fallback_model_name: qwen-plus
   confidence_threshold: 0.75
+
+recovery:
+  enabled: true
+  local_observer_enabled: true
+  large_fallback_enabled: true
+  local_model_name: preflight-qwen2.5:0.5b
+  local_base_url: http://127.0.0.1:11434
+  fallback_model_name: qwen-plus
+  confidence_threshold: 0.75
+  max_attempts: 1
+  max_retrieval_attempts: 1
+  max_sql_regeneration_attempts: 1
+  trigger_empty_result: true
+  trigger_unfriendly_columns: true

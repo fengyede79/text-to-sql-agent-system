@@ -1,6 +1,6 @@
 /**
  * 智能体执行流程图组件
- * 按 LangGraph 节点拓扑展示各步骤状态
+ * 按当前 LangGraph 节点拓扑展示各步骤状态。
  */
 import { Check, Circle, LoaderCircle, X } from "lucide-react";
 import { cn } from "../lib/format";
@@ -20,10 +20,10 @@ const nodes: FlowNode[] = [
   { step: "召回字段信息", x: 150, y: 112 },
   { step: "召回指标信息", x: 410, y: 112 },
   { step: "召回字段取值", x: 670, y: 112 },
-  { step: "合并召回信息", x: 410, y: 214 },
+  { step: "召回结果选择", x: 410, y: 214 },
   { step: "过滤指标信息", x: 290, y: 318 },
   { step: "过滤表信息", x: 530, y: 318 },
-  { step: "增加额外上下文", x: 410, y: 422, w: 176 },
+  { step: "添加额外上下文", x: 410, y: 422, w: 176 },
   { step: "生成SQL", x: 410, y: 526 },
   { step: "校验SQL", x: 410, y: 630 },
   { step: "校正SQL", x: 670, y: 630 },
@@ -84,10 +84,7 @@ function FlowNodeCard({ node, status }: { node: FlowNode; status: FlowStatus }) 
   const width = node.w ?? 156;
 
   return (
-    <div
-      className="absolute -translate-x-1/2"
-      style={{ left: node.x, top: node.y, width }}
-    >
+    <div className="absolute -translate-x-1/2" style={{ left: node.x, top: node.y, width }}>
       <div
         className={cn(
           "flex h-10 items-center gap-2 border px-3 text-sm font-semibold shadow-line transition",
@@ -170,11 +167,7 @@ export function StepRail({ steps = [] }: { steps?: StepState[] }) {
           </svg>
 
           {nodes.map((node) => (
-            <FlowNodeCard
-              key={node.step}
-              node={node}
-              status={statusFor(node.step, statusMap)}
-            />
+            <FlowNodeCard key={node.step} node={node} status={statusFor(node.step, statusMap)} />
           ))}
         </div>
       </div>

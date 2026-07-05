@@ -1,8 +1,8 @@
 /**
- * 智能体接口客户端
- * 封装后端 /api/query SSE 流式接口请求与事件解析逻辑
+ * Encapsulates the backend /api/query SSE request and event parsing.
  */
 import type { AgentEvent } from "../types/agent";
+import { normalizeEnvelopeEvent } from "./queryEvents";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, "") ?? "";
 
@@ -68,7 +68,7 @@ function parseSseChunk(chunk: string): AgentEvent | null {
   if (!payload) return null;
 
   try {
-    return JSON.parse(payload) as AgentEvent;
+    return normalizeEnvelopeEvent(JSON.parse(payload));
   } catch {
     return {
       type: "error",

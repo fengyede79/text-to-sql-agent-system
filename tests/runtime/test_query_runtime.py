@@ -30,6 +30,21 @@ class RaisingGraphRunner:
         yield  # unreachable – makes this an async generator
 
 
+def _run_query_preflight():
+    return FakePreflightDecider(
+        {
+            "action": "run_query",
+            "intent": "data_query",
+            "confidence": 0.6,
+            "message": None,
+            "clarification_questions": [],
+            "missing_slots": [],
+            "normalized_query": "sales by region",
+            "reason": "default_allow",
+        }
+    )
+
+
 def test_query_runtime_builds_state_and_context_and_streams_graph_chunks():
     meta_mysql_repository = object()
     embedding_client = object()
@@ -59,6 +74,7 @@ def test_query_runtime_builds_state_and_context_and_streams_graph_chunks():
         metric_qdrant_repository=metric_qdrant_repository,
         value_es_repository=value_es_repository,
         graph_runner=fake_runner,
+        preflight_decider=_run_query_preflight(),
     )
 
     async def collect():
@@ -101,6 +117,7 @@ def test_query_runtime_delays_default_graph_runner_resolution_until_stream():
         column_qdrant_repository=object(),
         metric_qdrant_repository=object(),
         value_es_repository=object(),
+        preflight_decider=_run_query_preflight(),
     )
 
     assert "app.agent.graph" not in sys.modules
@@ -135,6 +152,7 @@ def test_query_runtime_propagates_graph_runner_exceptions():
         metric_qdrant_repository=object(),
         value_es_repository=object(),
         graph_runner=raising_runner,
+        preflight_decider=_run_query_preflight(),
     )
 
     async def collect():
@@ -157,6 +175,7 @@ def test_query_runtime_caches_default_graph_runner_after_first_stream():
         column_qdrant_repository=object(),
         metric_qdrant_repository=object(),
         value_es_repository=object(),
+        preflight_decider=_run_query_preflight(),
     )
 
     fake_runner = FakeGraphRunner(
@@ -186,6 +205,7 @@ def test_query_runtime_appends_completed_event_after_graph_stream_finishes():
         metric_qdrant_repository=object(),
         value_es_repository=object(),
         graph_runner=FakeGraphRunner(chunks=[]),
+        preflight_decider=_run_query_preflight(),
     )
 
     async def collect():

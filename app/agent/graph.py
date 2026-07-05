@@ -13,13 +13,17 @@ from langgraph.graph import StateGraph
 
 from app.agent.context import DataAgentContext
 from app.agent.nodes.add_extra_context import add_extra_context
+from app.agent.nodes.check_recovery import check_recovery
 from app.agent.nodes.classify_sql_failure import classify_sql_failure
 from app.agent.nodes.correct_sql import correct_sql
+from app.agent.nodes.diagnose_recovery import diagnose_recovery
 from app.agent.nodes.extract_keywords import extract_keywords
 from app.agent.nodes.filter_metric import filter_metric
 from app.agent.nodes.filter_table import filter_table
+from app.agent.nodes.finalize_recovery import finalize_recovery
 from app.agent.nodes.finalize_sql_result import finalize_sql_result
 from app.agent.nodes.generate_sql import generate_sql
+from app.agent.nodes.prepare_recovery_retrieval import prepare_recovery_retrieval
 from app.agent.nodes.retrieval_selection import retrieval_selection
 from app.agent.nodes.recall_column import recall_column
 from app.agent.nodes.recall_metric import recall_metric
@@ -46,6 +50,10 @@ graph_builder.add_node("classify_sql_failure", classify_sql_failure)
 graph_builder.add_node("correct_sql", correct_sql)
 graph_builder.add_node("run_sql", run_sql)
 graph_builder.add_node("finalize_sql_result", finalize_sql_result)
+graph_builder.add_node("check_recovery", check_recovery)
+graph_builder.add_node("diagnose_recovery", diagnose_recovery)
+graph_builder.add_node("prepare_recovery_retrieval", prepare_recovery_retrieval)
+graph_builder.add_node("finalize_recovery", finalize_recovery)
 
 # Start by extracting search terms from the incoming question.
 graph_builder.add_edge(START, "extract_keywords")
@@ -115,7 +123,34 @@ graph_builder.add_conditional_edges(
         "validate_sql": "validate_sql",
     },
 )
-graph_builder.add_edge("finalize_sql_result", END)
+graph_builder.add_edge("finalize_sql_result", "check_recovery")
+
+
+def _route_after_recovery_diagnosis(state: DataAgentState) -> str:
+    action = state.get("recovery_action", "")
+    if action == "retry_retrieval":
+        return "prepare_recovery_retrieval"
+    return "finalize_recovery"
+
+
+graph_builder.add_conditional_edges(
+    source="check_recovery",
+    path=lambda state: "diagnose_recovery" if state.get("recovery_triggered") else END,
+    path_map={
+        "diagnose_recovery": "diagnose_recovery",
+        END: END,
+    },
+)
+graph_builder.add_conditional_edges(
+    source="diagnose_recovery",
+    path=_route_after_recovery_diagnosis,
+    path_map={
+        "prepare_recovery_retrieval": "prepare_recovery_retrieval",
+        "finalize_recovery": "finalize_recovery",
+    },
+)
+graph_builder.add_edge("prepare_recovery_retrieval", "extract_keywords")
+graph_builder.add_edge("finalize_recovery", END)
 
 # Compile the graph once so the runtime can reuse it as the execution entrypoint.
 graph = graph_builder.compile()

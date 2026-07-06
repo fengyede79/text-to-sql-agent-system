@@ -946,10 +946,18 @@ Expected: If the script does not exist, do not create it in this task. The final
 Run:
 
 ```bash
-uv run pytest tests/runtime/test_query_runtime.py tests/agent/test_recovery_graph.py tests/agent/test_sql_safety.py tests/eval -q
+uv run pytest tests/runtime/test_query_runtime.py tests/agent/test_recovery_graph.py tests/agent/test_sql_correction_chain.py tests/eval -q
 ```
 
 Expected: PASS.
+
+If the SQL safety implementation files are present and tracked in the current branch, also run:
+
+```bash
+uv run pytest tests/agent/test_sql_safety.py -q
+```
+
+Do not treat this optional command as part of the final eval suite task if `tests/agent/test_sql_safety.py` is still untracked or absent. In that case, SQL safety is covered in this task by the new `sql_safety_eval_v1.json` scenario file and the existing eval scoring/reporting checks.
 
 - [ ] **Step 4: Inspect final suite count**
 

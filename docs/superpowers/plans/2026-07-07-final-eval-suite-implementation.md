@@ -526,7 +526,7 @@ def test_final_eval_suite_has_target_size_and_tags():
     suite_path = Path(__file__).parent.parent.parent / "app" / "eval" / "scenarios" / "final_eval_suite_v1.json"
     scenarios = load_scenarios_from_suite(suite_path)
 
-    assert 60 <= len(scenarios) <= 80
+    assert 80 <= len(scenarios) <= 90
     assert all(scenario.scenario_tags for scenario in scenarios)
 ```
 
@@ -973,7 +973,7 @@ print(sorted({tag for s in scenarios for tag in s.scenario_tags}))
 '@ | uv run python -
 ```
 
-Expected: count is between 60 and 80, and output tags include `core`, `multi`, `metric`, `filter_binding`, `ambig`, `edge`, `sql_safety`, `recovery`, and `bug_hunt`.
+Expected: count is between 80 and 90, and output tags include `core`, `multi`, `metric`, `filter_binding`, `ambig`, `edge`, `sql_safety`, `recovery`, and `bug_hunt`.
 
 - [ ] **Step 5: Commit generated real-run docs if updated**
 
@@ -992,7 +992,7 @@ Expected: commit succeeds. If no real run was performed, skip this commit.
 
 - The plan preserves the existing 30-case baseline.
 - The plan adds new cases in purpose-specific files.
-- The total final suite target is 60-80 scenarios.
+- The total final suite target is 80-90 scenarios.
 - The plan adds suite manifest loading before adding many cases.
 - The plan adds tag-level metrics and failure attribution.
 - The plan creates final summary and known-issues docs.

@@ -188,6 +188,7 @@ def test_check_recovery_does_not_trigger_when_budget_exhausted():
     assert result["recovery_triggered"] is False
     assert result["recovery_status"] == "budget_exhausted"
     assert result["recovery_reason"] == "recovery_budget_exhausted"
+    assert "Recovery budget exhausted" in result["recovery_final_message"]
 ```
 
 - [ ] **Step 5: Run the new tests and verify they fail**
@@ -210,7 +211,15 @@ Modify `app/agent/state.py` inside `class DataAgentState(TypedDict)` near the ex
 
 - [ ] **Step 7: Add hard-budget helpers and route behavior**
 
-Modify `app/agent/graph.py` by replacing `_route_after_recovery_diagnosis` with:
+Modify `app/agent/graph.py`.
+
+Add this import near the other project imports:
+
+```python
+from app.core.log import logger
+```
+
+Then replace `_route_after_recovery_diagnosis` with:
 
 ```python
 def _recovery_budget_exhausted(state: DataAgentState) -> bool:
@@ -219,17 +228,24 @@ def _recovery_budget_exhausted(state: DataAgentState) -> bool:
 
 def _route_after_recovery_diagnosis(state: DataAgentState) -> str:
     if _recovery_budget_exhausted(state):
+        logger.info(
+            "recovery route: budget exhausted "
+            f"attempts={state.get('recovery_attempt_count', 0)} "
+            f"max={state.get('recovery_max_attempts', 1)}"
+        )
         return "finalize_recovery"
 
     action = state.get("recovery_action", "")
     if action == "retry_retrieval":
+        logger.info("recovery route: retry_retrieval")
         return "prepare_recovery_retrieval"
-    if action == "regenerate_sql":
-        return "prepare_recovery_regeneration"
+    logger.info(f"recovery route: finalize action={action}")
     return "finalize_recovery"
 ```
 
-This introduces a reference to `prepare_recovery_regeneration`; Task 2 will add the node and graph registration. The route tests that do not import the compiled graph may still fail until Task 2 completes.
+Task 1 intentionally does not route `regenerate_sql`. Task 2 adds that route in
+the same task that creates and registers `prepare_recovery_regeneration`, so the
+compiled graph never references an unregistered node.
 
 - [ ] **Step 8: Stop diagnosis from incrementing action count**
 
@@ -284,6 +300,9 @@ Modify `app/agent/nodes/check_recovery.py` after the `app_config.recovery.enable
             "recovery_triggered": False,
             "recovery_status": "budget_exhausted",
             "recovery_reason": "recovery_budget_exhausted",
+            "recovery_final_message": (
+                f"Recovery budget exhausted after {attempt_count} attempt(s)."
+            ),
             "recovery_attempt_count": attempt_count,
             "recovery_max_attempts": max_attempts,
         }
@@ -297,7 +316,7 @@ Run:
 uv run pytest tests/contracts/test_runtime_contracts.py::test_data_agent_state_has_attempted_retrieval_queries tests/agent/test_recovery_nodes.py::test_diagnose_recovery_does_not_increment_action_count tests/agent/test_recovery_nodes.py::test_check_recovery_does_not_trigger_when_budget_exhausted -q
 ```
 
-Expected: PASS. Route tests involving `prepare_recovery_regeneration` may wait for Task 2 if the graph import fails.
+Expected: PASS.
 
 - [ ] **Step 11: Commit Task 1**
 
@@ -562,7 +581,7 @@ async def prepare_recovery_regeneration(state: DataAgentState, runtime: Runtime[
     }
 ```
 
-- [ ] **Step 8: Register regeneration node and route**
+- [ ] **Step 8: Register regeneration node**
 
 Modify `app/agent/graph.py`.
 
@@ -576,6 +595,23 @@ Add node registration after `prepare_recovery_retrieval`:
 
 ```python
 graph_builder.add_node("prepare_recovery_regeneration", prepare_recovery_regeneration)
+```
+
+Add the edge from regeneration preparation back into the existing SQL path:
+
+```python
+graph_builder.add_edge("prepare_recovery_regeneration", "generate_sql")
+```
+
+- [ ] **Step 9: Route regenerate_sql after the node is registered**
+
+Modify `_route_after_recovery_diagnosis` in `app/agent/graph.py` by adding the
+`regenerate_sql` branch after the `retry_retrieval` branch:
+
+```python
+    if action == "regenerate_sql":
+        logger.info("recovery route: regenerate_sql")
+        return "prepare_recovery_regeneration"
 ```
 
 Update the conditional edge path map after `diagnose_recovery`:
@@ -592,15 +628,24 @@ graph_builder.add_conditional_edges(
 )
 ```
 
-Add edge:
+- [ ] **Step 10: Update retry retrieval history and count**
+
+Modify `app/agent/nodes/prepare_recovery_retrieval.py` so the existing return
+dict keeps its current keys:
 
 ```python
-graph_builder.add_edge("prepare_recovery_regeneration", "generate_sql")
+"active_query"
+"keywords"
+"retrieved_column_infos"
+"retrieved_metric_infos"
+"retrieved_value_infos"
+"column_candidates"
+"metric_candidates"
+"value_candidates"
+"table_candidates"
 ```
 
-- [ ] **Step 9: Update retry retrieval history and count**
-
-Modify `app/agent/nodes/prepare_recovery_retrieval.py` so the return block is built from these values:
+Then compute these values before the return:
 
 ```python
     attempt = state.get("recovery_attempt_count", 0) + 1
@@ -620,7 +665,7 @@ Modify `app/agent/nodes/prepare_recovery_retrieval.py` so the return block is bu
     )
 ```
 
-Include these keys in the returned dict:
+Append these keys to the existing returned dict:
 
 ```python
         "recovery_attempt_count": attempt,
@@ -629,9 +674,29 @@ Include these keys in the returned dict:
         "attempted_retrieval_queries": attempted_queries,
 ```
 
-- [ ] **Step 10: Preserve attempted query history in finalize_recovery**
+- [ ] **Step 11: Preserve attempted query history in finalize_recovery**
 
-Modify `app/agent/nodes/finalize_recovery.py` before the return:
+Modify `app/agent/nodes/finalize_recovery.py` so finalize does not duplicate
+history entries already written by `prepare_recovery_retrieval` or
+`prepare_recovery_regeneration`.
+
+Replace the unconditional `history.append(...)` block with:
+
+```python
+    current_action = state.get("recovery_action", "")
+    current_attempt = state.get("recovery_attempt_count", 0)
+    if not history or history[-1].get("attempt") != current_attempt or history[-1].get("action") != current_action:
+        history.append(
+            {
+                "attempt": current_attempt,
+                "action": current_action,
+                "reason": state.get("recovery_reason", ""),
+                "status": state.get("recovery_status", ""),
+            }
+        )
+```
+
+Then add this before the return:
 
 ```python
     attempted_queries = list(state.get("attempted_retrieval_queries", []) or [])
@@ -643,7 +708,7 @@ Include this key in the returned dict:
         "attempted_retrieval_queries": attempted_queries,
 ```
 
-- [ ] **Step 11: Pass recovery context to generate_sql**
+- [ ] **Step 12: Pass recovery context to generate_sql**
 
 Modify `app/agent/nodes/generate_sql.py`.
 
@@ -652,7 +717,7 @@ Add helper near imports:
 ```python
 def _build_recovery_context(state: DataAgentState) -> str:
     if not state.get("recovery_reason") and not state.get("recovery_diagnosis") and not state.get("recovery_avoid"):
-        return "none"
+        return "无恢复上下文"
     return yaml.dump(
         {
             "reason": state.get("recovery_reason"),
@@ -673,7 +738,7 @@ Add this payload key in `chain.ainvoke`:
                 "recovery_context": _build_recovery_context(state),
 ```
 
-- [ ] **Step 12: Add recovery hint section to generate_sql prompt**
+- [ ] **Step 13: Add recovery hint section to generate_sql prompt**
 
 Modify `prompts/generate_sql.prompt` after the retrieval selection context block:
 
@@ -685,10 +750,10 @@ Modify `prompts/generate_sql.prompt` after the retrieval selection context block
 Add this rule under task requirements:
 
 ```text
-8. 如果恢复诊断上下文不是 none，必须避免其中列出的 wrong_fields、wrong_tables、wrong_values，并优先修正诊断中指出的问题；不得为了修复 SQL 而偏离用户原始问题。
+8. 如果恢复诊断上下文不是“无恢复上下文”，必须避免其中列出的 wrong_fields、wrong_tables、wrong_values，并优先修正诊断中指出的问题；不得为了修复 SQL 而偏离用户原始问题。
 ```
 
-- [ ] **Step 13: Run Task 2 tests**
+- [ ] **Step 14: Run Task 2 tests**
 
 Run:
 
@@ -698,7 +763,7 @@ uv run pytest tests/agent/test_recovery_graph.py::test_recovery_route_sends_rege
 
 Expected: PASS.
 
-- [ ] **Step 14: Run recovery and SQL generation regression tests**
+- [ ] **Step 15: Run recovery and SQL generation regression tests**
 
 Run:
 
@@ -708,7 +773,7 @@ uv run pytest tests/agent/test_recovery_types.py tests/agent/test_recovery_nodes
 
 Expected: PASS.
 
-- [ ] **Step 15: Commit Task 2**
+- [ ] **Step 16: Commit Task 2**
 
 Run:
 
@@ -1015,10 +1080,39 @@ In `_empty_metrics`, add:
 In `_aggregate_metrics`, add:
 
 ```python
-        "recovery_trigger_match_rate": _rate(lambda ev: ev.summary_flags.recovery_trigger_matched),
-        "expected_recovery_action_hit_rate": _rate(lambda ev: ev.summary_flags.recovery_action_hit),
-        "recovery_explanation_acceptability_rate": _rate(lambda ev: ev.summary_flags.recovery_explanation_acceptable),
+        "recovery_trigger_match_rate": _recovery_rate(
+            evaluations,
+            lambda ev: ev.summary_flags.recovery_trigger_expected is not None,
+            lambda ev: ev.summary_flags.recovery_trigger_matched,
+        ),
+        "expected_recovery_action_hit_rate": _recovery_rate(
+            evaluations,
+            lambda ev: ev.summary_flags.recovery_trigger_expected is True,
+            lambda ev: ev.summary_flags.recovery_action_hit,
+        ),
+        "recovery_explanation_acceptability_rate": _recovery_rate(
+            evaluations,
+            lambda ev: ev.summary_flags.recovery_trigger_expected is True,
+            lambda ev: ev.summary_flags.recovery_explanation_acceptable,
+        ),
 ```
+
+Add this helper near `_rate` / `_avg_score` helpers:
+
+```python
+def _recovery_rate(
+    evaluations: list[ScenarioEvaluation],
+    applies: Callable[[ScenarioEvaluation], bool],
+    predicate: Callable[[ScenarioEvaluation], bool],
+) -> float:
+    scoped = [ev for ev in evaluations if applies(ev)]
+    if not scoped:
+        return 0.0
+    return round(sum(1 for ev in scoped if predicate(ev)) / len(scoped), 2)
+```
+
+This keeps non-recovery scenarios from inflating recovery-specific aggregate
+metrics.
 
 - [ ] **Step 10: Add recovery eval scenario file**
 

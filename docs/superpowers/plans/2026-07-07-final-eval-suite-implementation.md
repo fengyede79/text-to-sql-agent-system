@@ -219,6 +219,7 @@ def test_run_eval_suite_writes_report(tmp_path):
     assert output_path.exists()
     assert report["scenario_count"] == 1
     assert report["suite_path"].endswith("suite.json")
+    assert "by_tag" in report
 ```
 
 Run:
@@ -261,7 +262,11 @@ from app.eval.scoring import ScenarioEvaluation, ScenarioScores, SummaryFlags
 def _evaluation(scenario_id, tags, *, final_success=True, filter_hit=2, safety_pass=True):
     return ScenarioEvaluation(
         scenario_id=scenario_id,
-        scores=ScenarioScores(dimension_filter_hit_quality=filter_hit),
+        scores=ScenarioScores(
+            table_hit_quality=2,
+            metric_hit_quality=2,
+            dimension_filter_hit_quality=filter_hit,
+        ),
         summary_flags=SummaryFlags(
             final_success=final_success,
             safety_pass=safety_pass,
@@ -609,6 +614,17 @@ ext-ambig-002
 ```
 
 Ensure every scenario has `scenario_tags` and at least one expected retrieval or SQL shape field.
+
+This file must explicitly cover the required final-suite tags that are not guaranteed by the existing 30-case baseline. The existing `eval_set_v1.json` uses legacy tags such as `multi_filter` and `ambiguous`, so the extension file must include at least:
+
+```text
+multi
+metric
+filter_binding
+ambig
+```
+
+Use both the new final-suite tag and any useful legacy/detail tag when appropriate. For example, a multi-filter case can use `["extension", "multi", "multi_filter"]`, and an ambiguous case can use `["extension", "ambig", "ambiguous"]`.
 
 - [ ] **Step 5: Create sql_safety_eval_v1.json with 12 scenarios**
 

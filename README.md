@@ -27,7 +27,6 @@ flowchart LR
     E --> F["LangGraph 问数图"]
     F --> G["Event Normalize"]
     G --> H["SSE 流式返回"]
-    H --> A
 ```
 
 ```mermaid
@@ -44,14 +43,20 @@ flowchart TD
     C --> G["generate_sql"]
     G --> V["check_sql_safety / validate_sql"]
     V --> X["run_sql"]
-    V -->|可修复错误| Fix["correct_sql 有界纠错"]
+    V --> VE["可修复错误"]
+    VE --> Fix["correct_sql 有界纠错"]
     Fix --> V
     X --> QR["check_recovery"]
-    QR -->|正常| F["finalize_sql_result"]
-    QR -->|空结果/异常/修复耗尽| D["diagnose_recovery"]
-    D -->|retry_retrieval| K
-    D -->|regenerate_sql| G
-    D -->|停止| FR["finalize_recovery"]
+    QR --> RN["正常"]
+    RN --> F["finalize_sql_result"]
+    QR --> RA["空结果/异常/修复耗尽"]
+    RA --> D["diagnose_recovery"]
+    D --> DR["retry_retrieval"]
+    DR --> K
+    D --> DG["regenerate_sql"]
+    DG --> G
+    D --> DS["停止"]
+    DS --> FR["finalize_recovery"]
 ```
 
 ## 已落地能力

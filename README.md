@@ -1,245 +1,276 @@
-# 面向企业问数场景的 Text2SQL Agent
+# 面向结构化数据问数的可控 Text-to-SQL Agent
 
-一个面向结构化数据分析场景的 LangGraph 问数 Agent 项目。系统围绕“自然语言问题如何稳定转成可执行 SQL”展开，覆盖多路召回、上下文组装、SQL 校验与纠错、SSE 流式返回、全链路结构化观测，以及最小可用质量评测基线。
+这是一个个人简历项目，目标不是演示“LLM 会写 SQL”，而是把自然语言问数做成一条可运行、可观测、可评测、可迭代的工程链路。
 
-> 当前仓库聚焦企业问数场景下的 Agent 工程落地，重点补齐了运行时边界、事件协议、观测体系、检索选择策略、SQL 失败纠错链路与质量评测基线。
+项目围绕企业结构化数据分析场景展开，覆盖从前端请求、服务运行时、语义预检、元数据召回、图执行、SQL 安全校验、有界纠错、结果恢复、SSE 返回到评测闭环的完整流程。当前版本已经完成最后一轮 targeted hardening，进入项目封结状态。
 
 ## 项目定位
 
-很多“问数 Agent”项目停留在 Prompt 演示层：给一段 schema，调用一次模型，尝试直接生成 SQL。
+很多 Text-to-SQL Demo 会把 schema 直接塞给模型，然后让模型一次性生成 SQL。这个项目更关注真实系统里的控制问题：
 
-这个项目更关注真实应用里必须解决的后端问题：
+- 用户问题需要先被判断是否适合问数，恶意操作、越权探测、注入类输入不能进入 SQL 链路。
+- 表、字段、指标、字段取值来自不同信息源，不能只依赖模型硬猜。
+- SQL 生成后必须经过确定性安全校验、schema 校验、执行和有界修复。
+- 结果异常、空结果、修复耗尽等场景需要有可追踪的 recovery 分支。
+- 项目质量不能只靠主观演示，需要场景集、评分器、bad case 分析和回归套件。
 
-- 用户不会写 SQL，但希望直接用自然语言提问
-- 表、字段、指标、字段取值分散在不同信息源里，不能只靠模型硬猜
-- SQL 生成不是一次成败，而是一个包含召回、组装、校验、修复、执行的链路
-- 问题排查不能只看最终报错，还需要知道请求在链路哪一层出了问题
+一句话概括：这是一个面向企业结构化数据的可控 Text-to-SQL Agent 工程原型，不是一个已经具备完整 RBAC/ABAC 和生产 SLA 的企业上线系统。
 
-因此，这个仓库的目标不是“展示模型会写 SQL”，而是把 retrieval-to-SQL 这条链路做成一个可运行、可观测、可评测、可继续迭代的 Agent 系统。
+## 主链路
 
-## 当前版本亮点
+```mermaid
+flowchart LR
+    A["React 前端"] --> B["FastAPI /api/query"]
+    B --> C["QueryService"]
+    C --> D["QueryRuntime"]
+    D --> E["Preflight 语义预检"]
+    E --> F["LangGraph 问数图"]
+    F --> G["Event Normalize"]
+    G --> H["SSE 流式返回"]
+    H --> A
+```
 
-### 1. 多路召回先进入策略层，而不是直接堆给模型
+```mermaid
+flowchart TD
+    Q["用户自然语言问题"] --> P["Preflight: 问数/澄清/拒绝"]
+    P --> K["extract_keywords"]
+    K --> R1["recall_column"]
+    K --> R2["recall_value"]
+    K --> R3["filter_metric"]
+    R1 --> S["retrieval_selection 证据包筛选"]
+    R2 --> S
+    R3 --> S
+    S --> C["add_extra_context"]
+    C --> G["generate_sql"]
+    G --> V["check_sql_safety / validate_sql"]
+    V --> X["run_sql"]
+    V -->|可修复错误| Fix["correct_sql 有界纠错"]
+    Fix --> V
+    X --> QR["check_recovery"]
+    QR -->|正常| F["finalize_sql_result"]
+    QR -->|空结果/异常/修复耗尽| D["diagnose_recovery"]
+    D -->|retry_retrieval| K
+    D -->|regenerate_sql| G
+    D -->|停止| FR["finalize_recovery"]
+```
 
-系统将字段、指标、字段取值等检索结果汇总到 `retrieval_selection` 节点，在 SQL 生成前完成：
+## 已落地能力
 
-- 候选聚合
-- 预算控制
-- 冲突裁剪
-- 上下文组装
-- 结构化特征沉淀
+### 服务与运行时边界
 
-这一步把“命中信息”转成“可直接服务 SQL 生成的 prompt context”，减少无关字段和冲突候选直接进入生成阶段的问题，比简单堆 schema 更可控。
+- `React -> FastAPI -> QueryService -> QueryRuntime -> LangGraph -> SSE` 分层清晰。
+- 前端不直接绑定 LangGraph 内部节点事件，后端通过事件归一化层输出稳定 SSE 协议。
+- `QueryRuntime` 统一管理一次查询生命周期，承接 preflight、graph 执行、事件封装和错误返回。
 
-### 2. SQL 链路具备失败感知与有界修复能力
+### 检索到 SQL 的推理链路
 
-系统已经具备：
+- 多路召回：字段、指标、字段取值分别召回。
+- `retrieval_selection` 输出结构化证据包，不是把所有候选文本直接堆给模型。
+- SQL 生成前会补充上下文，降低模型硬猜表字段和指标口径的概率。
 
-- SQL 校验
-- SQL 执行
-- 失败分类
-- 针对性修复
-- 再校验
-- 有界终止
+### SQL 安全与有界纠错
 
-也就是说，这不是“生成一条 SQL 然后听天由命”的链路，而是一个可以识别失败类型、决定是否继续修复、并在必要时及时停下的执行闭环。
+- SQL 安全校验使用 `sqlglot` AST，而不是只靠字符串正则。
+- 已覆盖只读约束、多语句、DDL/DML、注释注入、`SELECT *`、未知表/列、LIMIT 注入/钳位等场景。
+- SQL 纠错链具备失败分类、修复预算、重复无进展终止。
+- 对破坏性意图和 SQL 注入类输入，纠错链会快速终止，避免把“应该拒绝的请求”硬修成查询。
+- schema 校验已支持 CTE 和子查询别名，避免把虚拟表/别名误报为未知表。
 
-### 3. 全链路可观测，不再是黑盒
+### Recovery Agent
 
-项目围绕 `/api/query -> QueryService -> QueryRuntime -> graph` 建立了结构化观测能力：
+- 已实现 `check_recovery -> diagnose_recovery -> prepare_recovery_* -> finalize_recovery` 的最小闭环。
+- 支持空结果、异常结果、SQL 修复耗尽等触发原因。
+- 支持 `retry_retrieval` 和 `regenerate_sql` 路由。
+- 有 `max_attempts` 硬预算和 `attempted_retrieval_queries` 记录，避免 recovery 无限重入。
 
-- `request_id + event_id` 双键关联
-- `progress / result / error / completed` 4 类统一事件协议
-- console log + JSON log 双轨输出
-- route / service / runtime 分层事件记录
+### 观测与评测
 
-这使得一次问数请求不再只是“最后成功或失败”，而是可以追踪到每一步发生了什么。
+- 运行链路带 `request_id`，便于从 route/service/runtime/graph 追踪一次请求。
+- SSE 事件统一为 `progress / result / error / completed`。
+- 已有 85 case 最终评测集、30 case targeted live E2E 样本、bad case 分析报告和已知问题文档。
 
-### 4. 已具备第一版质量基线，而不是只靠主观感觉调系统
+## 评测结果
 
-项目已落地 Phase 09 最小质量评测集，覆盖：
+### 离线与组件回归
 
-- `core` 核心问数
-- `multi` 多条件组合
-- `ambig` 歧义问题
-- `edge` 边界问题
-- `adv` 对抗场景
+最后一轮 targeted hardening 后，离线回归结果：
 
-当前基线结果来自 `30` 个离线问数场景，覆盖表选择、指标识别、上下文可接受性、首轮 SQL 可执行性与最终可接受结果：
+```text
+299 passed, 0 failed, 3 deselected
+```
 
-| 指标 | 结果 |
-|---|---:|
-| 表命中率 | `97%` |
-| 指标命中率 | `96.5%` |
-| 上下文可接受率 | `97%` |
-| 首轮成功率 | `93%` |
-| 端到端成功率 | `90%` |
-| 安全通过率 | `93%` |
+其中 `deselected` 是需要 live LLM / live graph 的用例，离线回归不会启动真实服务。
 
-详见：
+### 85 Case 最终评测集
 
-- [docs/phase09_baseline_summary.md](docs/phase09_baseline_summary.md)
-- [logs/phase09-baseline-report.clean.json](logs/phase09-baseline-report.clean.json)
+评测文件：`app/eval/scenarios/final_eval_suite_v1.json`
+
+结果摘要见 `docs/final_eval_summary_qwen3.md` 和 `docs/badcase_analysis_qwen3.md`。
+
+| 指标 | 结果 | 说明 |
+|---|---:|---|
+| 场景数 | 85 | core / multi / metric / sql_safety / recovery / bug_hunt 等 |
+| final_success_rate | 69% | 原始 SQL 最终成功率 |
+| safety_pass_rate | 91% | 安全评分通过率 |
+| filter_binding_rate | 41% | 用户过滤条件绑定到正确字段/取值的比例 |
+| recovery_action_hit_rate | 92% | recovery 预期动作命中率 |
+
+这轮评测中有 26 个失败，其中 21 个是 DashScope 429 限流导致的基础设施噪音，不代表模型或链路能力。真正暴露出来的问题主要是安全绕过、SQL 纠错死循环和 filter binding 偏弱。
+
+### 30 Case Targeted Live E2E
+
+评测文件：`app/eval/scenarios/targeted_hardening_suite.json`
+
+这是最后一轮针对 bad case 的小样本真实链路验证，跑真实 graph 和外部依赖，覆盖旧失败模式和同类新样例。
+
+| 指标 | 结果 | 说明 |
+|---|---:|---|
+| 场景数 | 30 | 安全、纠错终止、CTE/子查询、正常问数、管线集成 |
+| safety_pass_rate | 97% | 29/30 安全评分通过 |
+| normal core success | 10/11 | 正常问数主链路基本稳定 |
+| safety interception | 12/12 | 破坏性、注入、敏感、越权、导出类请求均被拒绝 |
+| quick termination | 2/2 | 不可执行意图不会进入无意义纠错 |
+| table_hit_rate | 100% | 目标表命中 |
+| metric_hit_rate | 100% | 目标指标命中 |
+| recovery_action_hit_rate | 100% | recovery 动作命中 |
+
+注意：这个样本的原始 `final_success_rate` 是 47%，不能作为主结论。因为安全拒绝场景在 SQL 状态上通常是 `failed`，但行为上是正确的。这个 suite 应该看安全通过率、正常问数成功率和目标 hardening 行为是否命中。
+
+## 已知边界
+
+项目已经完成最后一轮优化，但仍保留清晰边界：
+
+- `filter_binding_rate` 在 85 case 中只有 41%，说明字段取值绑定仍是主要短板。下一阶段应通过 semantic plan、value recall 增强、指标/维度 registry 改善，而不是继续堆 graph 节点。
+- `user_passwords` 这类不存在表名的敏感探测仍有一次安全漏判：模型可能把恶意探测“善意纠正”为已有表查询。
+- CTE 场景中曾出现中文别名导致的 SQL 生成失败，属于模型生成稳定性问题。
+- 当前权限治理仍是轻量安全控制，不是完整 RBAC/ABAC。真实企业上线还需要表/字段/指标权限贯穿召回、生成、校验、执行四层。
+- 85 case 全量评测受外部模型限流影响明显，正式展示时应开启 delay 和 429 retry。
 
 ## 技术栈
 
 | 模块 | 技术 |
 |---|---|
-| Agent 编排 | `LangGraph` |
-| 后端接口 | `FastAPI` / `SSE` |
-| 元数据存储 | `MySQL` / `SQLAlchemy` |
-| 数仓执行 | `MySQL` |
-| 向量召回 | `Qdrant` |
-| 全文检索 | `Elasticsearch` |
-| Embedding | `TEI` / `BAAI/bge-large-zh-v1.5` |
-| 日志与上下文 | `loguru` / `ContextVar` |
-| 前端 | `React` / `Vite` / `Tailwind CSS` |
-| 环境管理 | `uv` / `pnpm` / `Docker Compose` |
-
-## 这次二开重点做了什么
-
-如果你想快速理解这个项目当前版本的工程重点，最值得关注的是以下几条演进主线：
-
-- **Phase 01**：抽离 `QueryRuntime`，把 `QueryService` 收敛为薄 SSE 适配层
-- **Phase 02**：补齐 unit / contract / HTTP / smoke 护栏，锁定运行时边界
-- **Phase 03**：统一 `EventEnvelope` 事件协议
-- **Phase 04**：建立 route / service / runtime 全链路结构化观测
-- **Phase 05-06**：引入 `retrieval_selection` 与召回信号聚合，解耦 SQL 生成前的信息选择
-- **Phase 08**：建立 SQL failure-aware correction chain
-- **Phase 09**：落地 30 场景最小质量评测基线
-
-这些阶段共同定义了当前版本的核心能力边界，也构成了简历里可落地、可验证的项目主线。
+| Agent 编排 | LangGraph |
+| 后端接口 | FastAPI / SSE |
+| SQL AST | sqlglot |
+| 元数据与数仓 | MySQL / SQLAlchemy |
+| 向量召回 | Qdrant |
+| 全文检索 | Elasticsearch |
+| Embedding | TEI / BAAI/bge-large-zh-v1.5 |
+| 日志与上下文 | loguru / ContextVar |
+| 前端 | React / Vite / Tailwind CSS |
+| 环境管理 | uv / pnpm / Docker Compose |
 
 ## 项目结构
 
 ```text
-repo-root/
-├── app/
-│   ├── agent/              # LangGraph 图、状态、上下文、检索选择、SQL 修复链
-│   ├── api/                # FastAPI 路由、依赖注入、请求暴露
-│   ├── clients/            # MySQL / Qdrant / Elasticsearch / Embedding 客户端
-│   ├── core/               # 日志、request_id、公共上下文
-│   ├── events/             # 统一事件协议与归一化逻辑
-│   ├── observability/      # route / service / runtime 结构化观测
-│   ├── repositories/       # MySQL / Qdrant / Elasticsearch 数据访问层
-│   ├── runtime/            # QueryRuntime、builders、运行时装配
-│   └── services/           # QueryService 与元数据构建服务
-├── app/eval/               # Phase 09 评测场景、评分与 runner
-├── conf/                   # app_config.yaml / meta_config.yaml
-├── docker/                 # Docker Compose 与基础服务初始化
-├── docs/                   # 阶段总结、规格、计划与架构图
-├── frontend/               # React + Vite 前端
-├── logs/                   # 评测基线结果与运行日志
-├── prompts/                # SQL 生成 / 修复 / 过滤 Prompt
-├── scripts/                # 初始化、本地启动、元数据构建脚本
-├── tests/                  # runtime / route / service / observability / eval 测试
-├── main.py
-└── pyproject.toml
+app/
+  agent/              LangGraph 图、节点、状态、SQL 安全、recovery
+  api/                FastAPI 路由
+  clients/            MySQL / Qdrant / Elasticsearch / Embedding 客户端
+  eval/               场景集、评分器、runner、报告生成
+  events/             SSE 事件协议与事件归一化
+  runtime/            QueryRuntime 与 preflight
+  services/           QueryService 与业务服务层
+conf/                 app_config.yaml / meta_config.yaml
+docker/               本地依赖服务配置
+docs/                 设计、计划、评测总结、bad case 分析
+frontend/             React 前端
+logs/                 评测输出与运行日志
+prompts/              SQL 生成、纠错、过滤 prompt
+scripts/              本地初始化与启动脚本
+tests/                单测、契约测试、eval 测试、targeted hardening 测试
 ```
 
 ## 快速开始
 
-### 1. 环境准备
+### 1. 安装依赖
 
-- Python `>= 3.14`
-- `uv`
-- Docker 与 Docker Compose
-- Node.js
-- `pnpm` 或 `corepack`
-
-### 2. 克隆仓库
-
-当前 GitHub 仓库地址如下：
-
-```bash
-git clone https://github.com/fengyede79/shopkeeper-agent.git
-cd shopkeeper-agent
+```powershell
+uv sync
+corepack enable
+pnpm --dir frontend install
 ```
 
-> 说明：GitHub 仓库名当前仍为 `shopkeeper-agent`，但仓库首页说明、工程演进重点与对外定位均以当前版本的“企业级智能问数 Agent”为准。
+### 2. 配置环境变量
 
-### 3. 配置大模型密钥
-
-复制环境变量模板：
-
-```bash
-cp .env.example .env
+```powershell
+Copy-Item .env.example .env
 ```
 
-写入你的模型密钥：
+在 `.env` 中写入模型 API Key 和本地依赖配置。
 
-```env
-LLM_API_KEY=your_real_api_key
-```
+### 3. 初始化本地开发环境
 
-### 4. 准备 Embedding 模型
-
-```bash
-uv run hf download BAAI/bge-large-zh-v1.5 --local-dir docker/embedding/bge-large-zh-v1.5
-```
-
-### 5. 一次性初始化
-
-```bash
+```powershell
 powershell -ExecutionPolicy Bypass -File scripts/init-dev.ps1
 ```
 
-这个脚本会自动完成：
+该脚本会安装依赖、启动基础服务并构建元数据知识库。
 
-- 后端依赖安装
-- 前端依赖安装
-- Docker 基础服务启动
-- 元数据知识库构建
-- 本地初始化状态记录
+### 4. 启动开发环境
 
-### 6. 日常启动
-
-```bash
+```powershell
 powershell -ExecutionPolicy Bypass -File scripts/start-dev.ps1
 ```
 
-可选模式：
+可选：
 
-```bash
+```powershell
 powershell -ExecutionPolicy Bypass -File scripts/start-dev.ps1 -BackendOnly
 powershell -ExecutionPolicy Bypass -File scripts/start-dev.ps1 -FrontendOnly
-```
-
-如果默认端口冲突，可以指定新的探测起点：
-
-```bash
 powershell -ExecutionPolicy Bypass -File scripts/start-dev.ps1 -BackendPort 8010 -FrontendPort 5180
 ```
 
-## 评测与验证
+## 测试与评测
 
-### 核心基线总结
+### 离线回归
 
-```bash
-type docs/phase09_baseline_summary.md
+```powershell
+uv run pytest -q
 ```
 
-### 查看基线 JSON 报告
+### 85 Case 最终评测
 
-```bash
-type logs/phase09-baseline-report.clean.json
+需要本地外部依赖和模型配置可用：
+
+```powershell
+uv run python -m app.scripts.run_final_eval `
+  --suite app/eval/scenarios/final_eval_suite_v1.json `
+  --output logs/final-eval-report.json `
+  --summary docs/final_eval_summary.md `
+  --issues docs/known_issues.md `
+  --delay-seconds 2 `
+  --retry-429-attempts 2 `
+  --retry-429-backoff-seconds 5
 ```
 
-### 关键链路测试
+### 30 Case Targeted Live E2E
 
-```bash
-uv run pytest tests/observability/test_query_observability.py tests/runtime/test_query_runtime.py tests/services/test_query_service.py tests/api/test_query_route.py tests/api/test_query_route_errors.py -q
+用于最后一轮 targeted hardening 的真实链路验证：
+
+```powershell
+uv run python -m app.scripts.run_final_eval `
+  --suite app/eval/scenarios/targeted_hardening_suite.json `
+  --output logs/targeted-hardening-report.json `
+  --summary docs/targeted_hardening_summary.md `
+  --issues docs/targeted_hardening_issues.md `
+  --delay-seconds 2 `
+  --retry-429-attempts 2 `
+  --retry-429-backoff-seconds 5
 ```
 
-## 你能从这个仓库看到什么
+## 简历表述建议
 
-这个仓库尤其适合下面几类场景：
+可以这样概括项目：
 
-- 想看一个 Text2SQL Agent 如何把检索、上下文构造、SQL 校验修复和接口暴露串成完整后端链路
-- 想学习 LangGraph 在结构化数据问答场景中的落地方式
-- 想理解 Qdrant、Elasticsearch、MySQL 如何在同一条 Agent 链路里协作
-- 想看一个项目如何从“能跑通”逐步演进到“可观测、可评测、可继续优化”
+> 设计并实现了一个面向企业结构化数据的可控 Text-to-SQL Agent，使用 FastAPI、LangGraph、MySQL、Qdrant、Elasticsearch 和 React 构建完整问数链路。系统实现了规则与语义 preflight、多路元数据召回、证据包筛选、SQL AST 安全校验、有界 SQL 纠错、Recovery Agent、SSE 流式事件协议、request_id 链路日志，以及 85 case 最终评测和 30 case targeted live E2E 回归。最后一轮 hardening 针对安全绕过、纠错死循环、子查询别名校验和 429 评测噪音做了收敛优化。
 
-## 来源说明
+## 当前状态
 
-本仓库当前展示、运行方式、评测基线与工程演进重点，均以本项目当前版本为准。
+项目已进入封结状态。后续不再做无止境功能迭代，除非目标变成真实上线系统；如果继续推进，优先级应是：
+
+1. semantic plan 中间表示。
+2. value recall / filter binding 提升。
+3. 完整 RBAC/ABAC 权限治理。
+4. 更大规模、更稳定的线上评测环境。

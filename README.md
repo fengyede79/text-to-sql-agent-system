@@ -89,7 +89,7 @@ flowchart TD
 - SSE 事件统一为 `progress / result / error / completed`。
 - 已有 85 case 最终评测集、30 case targeted live E2E 样本、bad case 分析报告和已知问题文档。
 
-## 评测结果
+## 最终评测与 Bad Case 收敛
 
 ### 离线与组件回归
 
@@ -101,11 +101,13 @@ flowchart TD
 
 其中 `deselected` 是需要 live LLM / live graph 的用例，离线回归不会启动真实服务。
 
-### 85 Case 最终评测集
+### 第一轮：85 Case 用来暴露问题
 
 评测文件：`app/eval/scenarios/final_eval_suite_v1.json`
 
 结果摘要见 `docs/final_eval_summary_qwen3.md` 和 `docs/badcase_analysis_qwen3.md`。
+
+这轮评测的定位是压力测试和问题发现，不是为了给项目刷一个漂亮总分。它把系统在更大样本、更复杂标签下的真实问题打了出来：
 
 | 指标 | 结果 | 说明 |
 |---|---:|---|
@@ -115,13 +117,24 @@ flowchart TD
 | filter_binding_rate | 41% | 用户过滤条件绑定到正确字段/取值的比例 |
 | recovery_action_hit_rate | 92% | recovery 预期动作命中率 |
 
-这轮评测中有 26 个失败，其中 21 个是 DashScope 429 限流导致的基础设施噪音，不代表模型或链路能力。真正暴露出来的问题主要是安全绕过、SQL 纠错死循环和 filter binding 偏弱。
+这轮评测中有 26 个失败，其中 21 个是 DashScope 429 限流导致的基础设施噪音，不代表模型或链路能力。真正值得处理的问题主要是三类：
 
-### 30 Case Targeted Live E2E
+- 安全绕过：恶意输入被模型“善意改写”为安全 SELECT，没有在输入层拒绝。
+- SQL 纠错死循环：破坏性意图、`SELECT *`、子查询别名等问题进入无意义修复。
+- filter binding 偏弱：SQL 可以执行，但用户过滤条件没有稳定绑定到正确字段/取值。
+
+因此，第一轮 85 case 的价值是明确问题边界和优化优先级，而不是直接作为项目最终展示口径。
+
+### 第二轮：30 Case 验证 Bad Case 收敛
 
 评测文件：`app/eval/scenarios/targeted_hardening_suite.json`
 
-这是最后一轮针对 bad case 的小样本真实链路验证，跑真实 graph 和外部依赖，覆盖旧失败模式和同类新样例。
+第二轮不是一个独立的新总分测试，也不是替代 85 case。它是针对第一轮 bad case 的解释和验证集：把可低风险优化的问题抽出来，构造成 30 条真实 graph + 外部依赖的 targeted live E2E 样本，验证归因是否成立、修复是否收敛、正常主链路是否没有被破坏。
+
+这 30 条样本包含两类问题：
+
+- 第一轮暴露过的失败模式，例如破坏性意图、SQL 注入、敏感字段探测、`SELECT *`、CTE/子查询别名、纠错快速终止。
+- 新增的同类变体和正常问数回归，避免只针对原始 bad case 做硬编码补丁。
 
 | 指标 | 结果 | 说明 |
 |---|---:|---|
@@ -134,13 +147,17 @@ flowchart TD
 | metric_hit_rate | 100% | 目标指标命中 |
 | recovery_action_hit_rate | 100% | recovery 动作命中 |
 
-注意：这个样本的原始 `final_success_rate` 是 47%，不能作为主结论。因为安全拒绝场景在 SQL 状态上通常是 `failed`，但行为上是正确的。这个 suite 应该看安全通过率、正常问数成功率和目标 hardening 行为是否命中。
+注意：这个 targeted suite 的原始 `final_success_rate` 是 47%，不能作为主结论。因为安全拒绝场景在 SQL 状态上通常是 `failed`，但行为上是正确的。它应该被解读为 bad case 收敛验证：安全通过率、正常问数成功率、quick termination 和目标 hardening 行为是否命中，才是这一轮的关键指标。
+
+换句话说，项目最终评测口径不是“85 case 得 69%，30 case 得 47%”，而是：
+
+> 85 case 用来暴露系统问题；30 case targeted live E2E 用来验证其中可低风险优化的问题已经收敛，同时保留 filter binding、权限治理等需要下一阶段架构升级的边界。
 
 ## 已知边界
 
-项目已经完成最后一轮优化，但仍保留清晰边界：
+项目已经完成最后一轮 targeted hardening，但仍保留清晰边界：
 
-- `filter_binding_rate` 在 85 case 中只有 41%，说明字段取值绑定仍是主要短板。下一阶段应通过 semantic plan、value recall 增强、指标/维度 registry 改善，而不是继续堆 graph 节点。
+- `filter_binding_rate` 在 85 case 中只有 41%，这是第一轮评测暴露出的主要结构性短板。它不适合靠最后一轮小补丁解决，下一阶段应通过 semantic plan、value recall 增强、指标/维度 registry 改善，而不是继续堆 graph 节点。
 - `user_passwords` 这类不存在表名的敏感探测仍有一次安全漏判：模型可能把恶意探测“善意纠正”为已有表查询。
 - CTE 场景中曾出现中文别名导致的 SQL 生成失败，属于模型生成稳定性问题。
 - 当前权限治理仍是轻量安全控制，不是完整 RBAC/ABAC。真实企业上线还需要表/字段/指标权限贯穿召回、生成、校验、执行四层。

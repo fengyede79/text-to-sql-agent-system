@@ -4,7 +4,7 @@
 
 **Goal:** Close the controlled recovery gaps by routing `regenerate_sql`, enforcing hard recovery budgets, recording attempted recovery retrieval queries, and adding recovery-specific eval scoring.
 
-**Architecture:** Keep the existing main LangGraph path intact. Add one small preparation node for SQL regeneration, tighten recovery routing helpers, extend recovery state with attempted retrieval query history, and extend the existing eval schema/scoring with optional recovery expectations. Recovery remains bounded and reuses the existing SQL generation, SQL safety, validation, execution, and finalization chain.
+**Architecture:** Keep the existing main LangGraph path intact. Add one small preparation node for SQL regeneration, tighten recovery routing helpers, extend recovery state with attempted retrieval query history, and extend the existing eval schema/scoring with optional recovery expectations. Recovery remains bounded and reuses the existing SQL generation, SQL safety, validation, execution, and finalization chain. Key first-class scenario: SQL succeeds but returns 0 rows → recovery must trigger (`EMPTY_RESULT`), retry retrieval or explain no-data.
 
 **Tech Stack:** Python 3.14, LangGraph, Pydantic, dataclasses, pytest, existing `app/eval` runner and scenario schema.
 
@@ -513,6 +513,8 @@ def test_generate_sql_prompt_receives_recovery_context():
 
     assert result["current_sql"] == "select order_amount from fact_order limit 100"
     assert "recovery_context" in captured["input_variables"]
+    # When recovery fields are present, recovery_context should be non-empty
+    assert len(captured["payload"]["recovery_context"]) > 0
     assert "bad_column" in captured["payload"]["recovery_context"]
 ```
 
@@ -745,6 +747,7 @@ Modify `prompts/generate_sql.prompt` after the retrieval selection context block
 ```text
 恢复诊断上下文如下：
 {recovery_context}
+（如果上述上下文为空，说明本次不是恢复场景，按正常流程生成 SQL。）
 ```
 
 Add this rule under task requirements:

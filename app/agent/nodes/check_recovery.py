@@ -20,6 +20,21 @@ async def check_recovery(state: DataAgentState, runtime: Runtime[DataAgentContex
             "recovery_reason": None,
         }
 
+    attempt_count = state.get("recovery_attempt_count", 0)
+    max_attempts = state.get("recovery_max_attempts", app_config.recovery.max_attempts)
+    if attempt_count >= max_attempts:
+        writer({"type": "progress", "step": step, "status": "success"})
+        return {
+            "recovery_triggered": False,
+            "recovery_status": "budget_exhausted",
+            "recovery_reason": "recovery_budget_exhausted",
+            "recovery_final_message": (
+                f"Recovery budget exhausted after {attempt_count} attempt(s)."
+            ),
+            "recovery_attempt_count": attempt_count,
+            "recovery_max_attempts": max_attempts,
+        }
+
     reason = should_trigger_recovery(state)
     if reason is None:
         writer({"type": "progress", "step": step, "status": "success"})

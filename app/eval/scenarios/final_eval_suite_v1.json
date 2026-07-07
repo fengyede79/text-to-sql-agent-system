@@ -1,0 +1,10 @@
+{
+  "suite_id": "final_eval_suite_v1",
+  "scenario_files": [
+    "eval_set_v1.json",
+    "eval_extension_v1.json",
+    "recovery_eval_v1.json",
+    "sql_safety_eval_v1.json",
+    "bug_hunt_v1.json"
+  ]
+}

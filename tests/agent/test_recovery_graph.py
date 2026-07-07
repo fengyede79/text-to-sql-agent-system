@@ -132,3 +132,48 @@ def test_recovery_diagnosis_cascade_escalates_to_large_planner():
 def test_graph_does_not_loop_when_recovery_not_triggered():
     """Verify the graph compiles and recovery path is bounded."""
     assert graph is not None
+
+
+from app.agent.graph import _recovery_budget_exhausted, _route_after_recovery_diagnosis
+
+
+def test_recovery_budget_exhausted_when_action_count_reaches_max():
+    assert _recovery_budget_exhausted(
+        {
+            "recovery_attempt_count": 1,
+            "recovery_max_attempts": 1,
+        }
+    ) is True
+
+
+def test_recovery_budget_not_exhausted_before_first_action():
+    assert _recovery_budget_exhausted(
+        {
+            "recovery_attempt_count": 0,
+            "recovery_max_attempts": 1,
+        }
+    ) is False
+
+
+def test_recovery_route_stops_when_budget_exhausted():
+    route = _route_after_recovery_diagnosis(
+        {
+            "recovery_action": RecoveryAction.RETRY_RETRIEVAL.value,
+            "recovery_attempt_count": 1,
+            "recovery_max_attempts": 1,
+        }
+    )
+
+    assert route == "finalize_recovery"
+
+
+def test_recovery_route_sends_regenerate_sql_to_regeneration_prep():
+    route = _route_after_recovery_diagnosis(
+        {
+            "recovery_action": RecoveryAction.REGENERATE_SQL.value,
+            "recovery_attempt_count": 0,
+            "recovery_max_attempts": 1,
+        }
+    )
+
+    assert route == "prepare_recovery_regeneration"

@@ -136,6 +136,15 @@ class SQLClassifierResultState(TypedDict):
     classifier_summary: str
 
 
+class SQLSafetyResultState(TypedDict):
+    is_safe: bool
+    normalized_sql: str
+    violations: list[str]
+    warnings: list[str]
+    rewritten: bool
+    safety_summary: str
+
+
 class DataAgentState(TypedDict):
     """一次问数链路中的核心状态"""
 
@@ -179,6 +188,12 @@ class DataAgentState(TypedDict):
 
     error: str  # 校验SQL时出现的错误信息（兼容旧字段）
 
+    # SQL Safety Check 状态字段
+    sql_safety_result: SQLSafetyResultState
+    sql_safety_status: str
+    sql_safety_violations: list[str]
+    sql_safety_warnings: list[str]
+
     # Recovery Agent 状态字段
     active_query: str  # 二次召回时使用的检索查询
     recovery_triggered: bool
@@ -195,3 +210,4 @@ class DataAgentState(TypedDict):
     recovery_history: list[dict[str, Any]]
     recovery_final_message: str | None
     recovery_source: str | None
+    attempted_retrieval_queries: list[str]  # Recovery retrieval queries already attempted.

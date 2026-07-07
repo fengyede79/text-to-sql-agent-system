@@ -1,6 +1,7 @@
 import asyncio
 import importlib
 import inspect
+import json
 import sys
 from unittest.mock import patch
 
@@ -229,7 +230,7 @@ def test_query_runtime_and_context_use_embedding_client_protocol():
     assert inspect.signature(QueryRuntime.__init__).return_annotation == "None"
 
 
-def test_query_runtime_logs_normalized_event_emission():
+def test_query_runtime_logs_normalized_event_emission(capfd):
     preflight_decider = FakePreflightDecider(
         {
             "action": "run_query",
@@ -256,40 +257,48 @@ def test_query_runtime_logs_normalized_event_emission():
     )
 
     async def collect():
-        with patch("app.runtime.query_runtime.logger") as logger_mock:
-            chunks = [chunk async for chunk in runtime.stream("sales by region")]
-            return chunks, logger_mock
+        return [chunk async for chunk in runtime.stream("sales by region")]
 
-    chunks, logger_mock = asyncio.run(collect())
+    chunks = asyncio.run(collect())
 
     assert chunks[0]["type"] == "progress"
-    bind_payloads = [call.kwargs for call in logger_mock.bind.call_args_list]
 
-    assert bind_payloads[0]["layer"] == "runtime"
-    assert bind_payloads[0]["action"] == "query_runtime_started"
-    assert bind_payloads[0]["query_text"] == "sales by region"
-    assert bind_payloads[0]["status"] == "started"
+    # Parse JSON log lines from stdout (loguru JSON sink outputs one JSON per log call)
+    captured = capfd.readouterr()
+    json_lines = [
+        json.loads(line)
+        for line in captured.out.strip().splitlines()
+        if line.strip().startswith("{")
+    ]
 
-    assert bind_payloads[1]["layer"] == "runtime"
-    assert bind_payloads[1]["action"] == "query_preflight_decision"
-    assert bind_payloads[1]["query_text"] == "sales by region"
-    assert bind_payloads[1]["status"] == "ok"
-    assert bind_payloads[1]["preflight_action"] == "run_query"
+    # Filter to lifecycle / event records emitted by query_runtime
+    runtime_logs = [
+        rec for rec in json_lines if rec.get("layer") == "runtime"
+    ]
 
-    assert bind_payloads[2]["layer"] == "runtime"
-    assert bind_payloads[2]["action"] == "query_runtime_event_emitted"
-    assert bind_payloads[2]["query_text"] == "sales by region"
-    assert bind_payloads[2]["status"] == "ok"
-    assert bind_payloads[2]["event_type"] == "progress"
-    assert bind_payloads[2]["step"] == "extract_keywords"
+    assert len(runtime_logs) >= 4
 
-    assert bind_payloads[3]["layer"] == "runtime"
-    assert bind_payloads[3]["action"] == "query_runtime_completed"
-    assert bind_payloads[3]["query_text"] == "sales by region"
-    assert bind_payloads[3]["status"] == "ok"
-    assert bind_payloads[3]["event_type"] == "completed"
-    assert bind_payloads[3]["terminal_state"] == "completed"
-    assert "elapsed_ms" in bind_payloads[3]
+    assert runtime_logs[0]["action"] == "query_runtime_started"
+    assert runtime_logs[0]["query_text"] == "sales by region"
+    assert runtime_logs[0]["status"] == "started"
+
+    assert runtime_logs[1]["action"] == "query_preflight_decision"
+    assert runtime_logs[1]["query_text"] == "sales by region"
+    assert runtime_logs[1]["status"] == "ok"
+    assert runtime_logs[1]["preflight_action"] == "run_query"
+
+    assert runtime_logs[2]["action"] == "query_runtime_event_emitted"
+    assert runtime_logs[2]["query_text"] == "sales by region"
+    assert runtime_logs[2]["status"] == "ok"
+    assert runtime_logs[2]["event_type"] == "progress"
+    assert runtime_logs[2]["step"] == "extract_keywords"
+
+    assert runtime_logs[3]["action"] == "query_runtime_completed"
+    assert runtime_logs[3]["query_text"] == "sales by region"
+    assert runtime_logs[3]["status"] == "ok"
+    assert runtime_logs[3]["event_type"] == "completed"
+    assert runtime_logs[3]["terminal_state"] == "completed"
+    assert "elapsed_ms" in runtime_logs[3]
 
 
 def test_query_runtime_uses_graph_with_retrieval_selection_node():

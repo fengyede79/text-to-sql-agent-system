@@ -24,11 +24,19 @@ async def finalize_recovery(state: DataAgentState, runtime: Runtime[DataAgentCon
             user_message = "No data available after recovery attempt."
 
     history = state.get("recovery_history", []) or []
-    history.append({
-        "attempt": state.get("recovery_attempt_count", 0),
-        "action": state.get("recovery_action", ""),
-        "reason": state.get("recovery_reason", ""),
-    })
+    current_action = state.get("recovery_action", "")
+    current_attempt = state.get("recovery_attempt_count", 0)
+    if not history or history[-1].get("attempt") != current_attempt or history[-1].get("action") != current_action:
+        history.append(
+            {
+                "attempt": current_attempt,
+                "action": current_action,
+                "reason": state.get("recovery_reason", ""),
+                "status": state.get("recovery_status", ""),
+            }
+        )
+
+    attempted_queries = list(state.get("attempted_retrieval_queries", []) or [])
 
     logger.info(f"recovery finalized: action={state.get('recovery_action')}, message={user_message[:50]}")
     writer({"type": "progress", "step": step, "status": "success"})
@@ -37,5 +45,6 @@ async def finalize_recovery(state: DataAgentState, runtime: Runtime[DataAgentCon
         "recovery_status": "finalized",
         "recovery_final_message": user_message,
         "recovery_history": history,
+        "attempted_retrieval_queries": attempted_queries,
         "error": "",
     }

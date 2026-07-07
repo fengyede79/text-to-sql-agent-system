@@ -6,6 +6,8 @@ from typing import Any, Literal, Protocol, TypedDict
 
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
+from app.security import detect_security_intent
+
 
 QueryPreflightAction = Literal["run_query", "ask_clarification", "direct_message"]
 QueryPreflightIntent = Literal[
@@ -130,6 +132,20 @@ class RuleBasedQueryPreflightDecider:
                 missing_slots=["query"],
                 normalized_query=normalized_query,
                 reason="empty_query",
+            )
+
+        # Security intent check — before any other routing
+        security = detect_security_intent(normalized_query)
+        if security.is_security_risk:
+            return QueryPreflightDecision(
+                action="direct_message",
+                intent="unsupported",
+                confidence=0.99,
+                message="该请求涉及高风险或非只读数据操作。我只能处理安全的只读经营数据查询。",
+                clarification_questions=[],
+                missing_slots=[],
+                normalized_query=normalized_query,
+                reason="security_intent_rejected",
             )
 
         if lowered in self._GREETINGS:

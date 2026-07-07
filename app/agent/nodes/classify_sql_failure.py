@@ -3,6 +3,7 @@ from langgraph.runtime import Runtime
 from app.agent.context import DataAgentContext
 from app.agent.state import DataAgentState
 from app.core.log import logger
+from app.security import detect_security_intent
 
 
 def _classify(message: str | None) -> tuple[str, bool, str]:
@@ -28,6 +29,39 @@ async def classify_sql_failure(state: DataAgentState, runtime: Runtime[DataAgent
     writer({"type": "progress", "step": step, "status": "running"})
 
     try:
+        # Short-circuit: safety errors are already policy-classified by check_sql_safety.
+        # If they fall through the generic classifier they degrade into unknown_error.
+        if state.get("sql_failure_class") == "sql_safety_error":
+            message = state.get("sql_failure_detail") or state.get("error")
+            # Check if the original query has destructive/injection intent.
+            # If so, the correction loop cannot fix it — stop immediately.
+            query = state.get("query", "")
+            security = detect_security_intent(query)
+            unsafe_intent = security.is_security_risk and security.risk_type in (
+                "destructive_intent",
+                "sql_injection",
+            )
+            retryable = not unsafe_intent
+            writer({"type": "progress", "step": step, "status": "success"})
+            logger.info(
+                f"sql failure classified as sql_safety_error "
+                f"retryable={retryable} unsafe_intent={unsafe_intent}"
+            )
+            return {
+                "sql_failure_class": "sql_safety_error",
+                "sql_classifier_result": {
+                    "failure_class": "sql_safety_error",
+                    "failure_message": message,
+                    "failure_location": "sql_safety",
+                    "retryable": retryable,
+                    "classifier_summary": (
+                        "unsafe_intent_not_recoverable"
+                        if unsafe_intent
+                        else "sql safety policy violation"
+                    ),
+                },
+            }
+
         message = state.get("sql_failure_detail")
         failure_class, retryable, summary = _classify(message)
         writer({"type": "progress", "step": step, "status": "success"})

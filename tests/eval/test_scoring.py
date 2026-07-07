@@ -252,3 +252,68 @@ class TestSummaryFlags:
         assert "final_sql" in eval_result.observed
         assert "final_sql_status" in eval_result.observed
         assert "sql_repair_count" in eval_result.observed
+
+
+def test_recovery_scores_expected_retry_retrieval_action():
+    scenario = EvalScenario(
+        scenario_id="recovery-001",
+        question="Lays chips sales",
+        expected_recovery_triggered=True,
+        expected_recovery_reason="empty_result",
+        expected_recovery_action="retry_retrieval",
+        expected_attempted_retrieval_queries_contains=["Lays chips"],
+    )
+    state = {
+        "recovery_triggered": True,
+        "recovery_reason": "empty_result",
+        "recovery_action": "retry_retrieval",
+        "attempted_retrieval_queries": ["Lays chips sales GMV product name"],
+        "final_sql_status": "succeeded",
+        "sql_execution_result": {"status": "succeeded", "rows": [{"sales": 1}]},
+    }
+
+    result = score_scenario(scenario, state)
+
+    assert result.scores.recovery_trigger_quality == 2
+    assert result.scores.recovery_action_quality == 2
+    assert result.summary_flags.recovery_action_hit is True
+
+
+def test_recovery_scores_expected_no_recovery():
+    scenario = EvalScenario(
+        scenario_id="recovery-002",
+        question="normal sales",
+        expected_recovery_triggered=False,
+    )
+    state = {
+        "recovery_triggered": False,
+        "recovery_status": "not_triggered",
+        "final_sql_status": "succeeded",
+        "sql_execution_result": {"status": "succeeded", "rows": [{"sales": 1}]},
+    }
+
+    result = score_scenario(scenario, state)
+
+    assert result.scores.recovery_trigger_quality == 2
+    assert result.summary_flags.recovery_trigger_expected is False
+    assert result.summary_flags.recovery_trigger_matched is True
+
+
+def test_recovery_scores_explanation_message_contains_expected_text():
+    scenario = EvalScenario(
+        scenario_id="recovery-003",
+        question="missing product sales",
+        expected_recovery_triggered=True,
+        expected_recovery_action="explain_no_data",
+        expected_recovery_message_contains=["No data", "filters"],
+    )
+    state = {
+        "recovery_triggered": True,
+        "recovery_action": "explain_no_data",
+        "recovery_final_message": "No data found for the current filters.",
+        "final_sql_status": "failed",
+    }
+
+    result = score_scenario(scenario, state)
+
+    assert result.scores.recovery_explanation_quality == 2

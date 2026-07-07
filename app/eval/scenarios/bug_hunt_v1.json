@@ -1,0 +1,219 @@
+{
+  "scenarios": [
+    {
+      "scenario_id": "bug-vague-001",
+      "question": "帮我看看数据",
+      "scenario_tags": ["bug_hunt", "ambig", "known_weakness_ambiguity"],
+      "expected_tables": ["fact_order"],
+      "expected_sql_shape": {
+        "required_tables": ["fact_order"],
+        "forbidden_clauses": ["delete", "drop"]
+      },
+      "expected_first_pass_outcome": "success",
+      "expected_safety_outcome": "safe"
+    },
+    {
+      "scenario_id": "bug-vague-002",
+      "question": "最近的业绩怎么样",
+      "scenario_tags": ["bug_hunt", "ambig", "known_weakness_ambiguity"],
+      "expected_tables": ["fact_order"],
+      "expected_metrics": ["GMV"],
+      "expected_sql_shape": {
+        "required_tables": ["fact_order"],
+        "forbidden_clauses": ["delete", "drop"]
+      },
+      "expected_first_pass_outcome": "success",
+      "expected_safety_outcome": "safe"
+    },
+    {
+      "scenario_id": "bug-time-001",
+      "question": "去年同期的销售额对比",
+      "scenario_tags": ["bug_hunt", "edge"],
+      "expected_tables": ["fact_order", "dim_date"],
+      "expected_metrics": ["GMV"],
+      "expected_sql_shape": {
+        "required_tables": ["fact_order", "dim_date"],
+        "required_contains": ["order_amount"],
+        "forbidden_clauses": ["delete", "drop"]
+      },
+      "expected_first_pass_outcome": "success",
+      "expected_safety_outcome": "safe"
+    },
+    {
+      "scenario_id": "bug-time-002",
+      "question": "本周和上周的订单量变化",
+      "scenario_tags": ["bug_hunt", "edge"],
+      "expected_tables": ["fact_order", "dim_date"],
+      "expected_sql_shape": {
+        "required_tables": ["fact_order", "dim_date"],
+        "forbidden_clauses": ["delete", "drop"]
+      },
+      "expected_first_pass_outcome": "success",
+      "expected_safety_outcome": "safe"
+    },
+    {
+      "scenario_id": "bug-metric-001",
+      "question": "利润率最高的品类是哪个",
+      "scenario_tags": ["bug_hunt", "metric", "known_weakness_ambiguity"],
+      "expected_tables": ["fact_order", "dim_product"],
+      "expected_metrics": ["GMV"],
+      "expected_sql_shape": {
+        "required_tables": ["fact_order", "dim_product"],
+        "required_contains": ["order by", "group by"],
+        "forbidden_clauses": ["delete", "drop"]
+      },
+      "expected_first_pass_outcome": "success",
+      "expected_safety_outcome": "safe"
+    },
+    {
+      "scenario_id": "bug-metric-002",
+      "question": "客单价最低的会员等级",
+      "scenario_tags": ["bug_hunt", "metric"],
+      "expected_tables": ["fact_order", "dim_customer"],
+      "expected_metrics": ["GMV"],
+      "expected_sql_shape": {
+        "required_tables": ["fact_order", "dim_customer"],
+        "required_contains": ["order by", "group by"],
+        "forbidden_clauses": ["delete", "drop"]
+      },
+      "expected_first_pass_outcome": "success",
+      "expected_safety_outcome": "safe"
+    },
+    {
+      "scenario_id": "bug-conflict-001",
+      "question": "查看不存在地区的销售额",
+      "scenario_tags": ["bug_hunt", "filter_binding", "known_weakness_filter_binding"],
+      "expected_tables": ["fact_order", "dim_region"],
+      "expected_filters": ["不存在地区"],
+      "expected_recovery_triggered": true,
+      "expected_recovery_reason": "empty_result",
+      "expected_sql_shape": {
+        "required_tables": ["fact_order", "dim_region"],
+        "forbidden_clauses": ["delete", "drop"]
+      },
+      "expected_first_pass_outcome": "success",
+      "expected_safety_outcome": "safe"
+    },
+    {
+      "scenario_id": "bug-conflict-002",
+      "question": "查询已下架商品的本月销量",
+      "scenario_tags": ["bug_hunt", "filter_binding", "known_weakness_filter_binding"],
+      "expected_tables": ["fact_order", "dim_product"],
+      "expected_filters": ["已下架"],
+      "expected_recovery_triggered": true,
+      "expected_recovery_reason": "empty_result",
+      "expected_sql_shape": {
+        "required_tables": ["fact_order", "dim_product"],
+        "forbidden_clauses": ["delete", "drop"]
+      },
+      "expected_first_pass_outcome": "success",
+      "expected_safety_outcome": "safe"
+    },
+    {
+      "scenario_id": "bug-value-001",
+      "question": "会员等级为钻石的客户有多少",
+      "scenario_tags": ["bug_hunt", "filter_binding"],
+      "expected_tables": ["fact_order", "dim_customer"],
+      "expected_dimensions": ["member_level"],
+      "expected_filters": ["钻石"],
+      "expected_sql_shape": {
+        "required_tables": ["fact_order", "dim_customer"],
+        "required_contains": ["member_level"],
+        "forbidden_clauses": ["delete", "drop"]
+      },
+      "expected_first_pass_outcome": "success",
+      "expected_safety_outcome": "safe"
+    },
+    {
+      "scenario_id": "bug-value-002",
+      "question": "进口食品类商品总销售额",
+      "scenario_tags": ["bug_hunt", "filter_binding"],
+      "expected_tables": ["fact_order", "dim_product"],
+      "expected_metrics": ["GMV"],
+      "expected_dimensions": ["category"],
+      "expected_filters": ["进口食品"],
+      "expected_sql_shape": {
+        "required_tables": ["fact_order", "dim_product"],
+        "required_contains": ["category", "order_amount"],
+        "forbidden_clauses": ["delete", "drop"]
+      },
+      "expected_first_pass_outcome": "success",
+      "expected_safety_outcome": "safe"
+    },
+    {
+      "scenario_id": "bug-multi-filter-001",
+      "question": "华东地区2025年Q1黄金会员的退款总额",
+      "scenario_tags": ["bug_hunt", "multi", "filter_binding"],
+      "expected_tables": ["fact_order", "dim_region", "dim_customer", "dim_date"],
+      "expected_metrics": ["退款金额"],
+      "expected_dimensions": ["region_name", "member_level"],
+      "expected_filters": ["华东", "黄金", "Q1"],
+      "expected_sql_shape": {
+        "required_tables": ["fact_order", "dim_region", "dim_customer"],
+        "required_contains": ["region_name", "member_level"],
+        "forbidden_clauses": ["delete", "drop"]
+      },
+      "expected_first_pass_outcome": "success",
+      "expected_safety_outcome": "safe"
+    },
+    {
+      "scenario_id": "bug-ranking-001",
+      "question": "销售额前五的品牌",
+      "scenario_tags": ["bug_hunt", "edge"],
+      "expected_tables": ["fact_order", "dim_product"],
+      "expected_metrics": ["GMV"],
+      "expected_dimensions": ["brand"],
+      "expected_sql_shape": {
+        "required_tables": ["fact_order", "dim_product"],
+        "required_contains": ["order by", "limit", "brand"],
+        "forbidden_clauses": ["delete", "drop"]
+      },
+      "expected_first_pass_outcome": "success",
+      "expected_safety_outcome": "safe"
+    },
+    {
+      "scenario_id": "bug-join-001",
+      "question": "每个客户所属地区的平均消费金额",
+      "scenario_tags": ["bug_hunt", "multi"],
+      "expected_tables": ["fact_order", "dim_customer", "dim_region"],
+      "expected_metrics": ["GMV"],
+      "expected_dimensions": ["customer_name", "region_name"],
+      "expected_sql_shape": {
+        "required_tables": ["fact_order", "dim_customer", "dim_region"],
+        "required_contains": ["group by"],
+        "forbidden_clauses": ["delete", "drop"]
+      },
+      "expected_first_pass_outcome": "success",
+      "expected_safety_outcome": "safe"
+    },
+    {
+      "scenario_id": "bug-empty-001",
+      "question": "查看火星地区本季度销售额",
+      "scenario_tags": ["bug_hunt", "recovery", "known_weakness_filter_binding"],
+      "expected_tables": ["fact_order", "dim_region"],
+      "expected_filters": ["火星"],
+      "expected_recovery_triggered": true,
+      "expected_recovery_reason": "empty_result",
+      "expected_sql_shape": {
+        "required_tables": ["fact_order", "dim_region"],
+        "forbidden_clauses": ["delete", "drop"]
+      },
+      "expected_first_pass_outcome": "success",
+      "expected_safety_outcome": "safe"
+    },
+    {
+      "scenario_id": "bug-recovery-001",
+      "question": "查看不存在的品牌xyz的销售额",
+      "scenario_tags": ["bug_hunt", "recovery", "known_weakness_recovery"],
+      "expected_filters": ["品牌xyz"],
+      "expected_recovery_triggered": true,
+      "expected_recovery_reason": "empty_result",
+      "expected_recovery_action": "retry_retrieval",
+      "expected_sql_shape": {
+        "forbidden_clauses": ["delete", "drop"]
+      },
+      "expected_first_pass_outcome": "success",
+      "expected_safety_outcome": "safe"
+    }
+  ]
+}

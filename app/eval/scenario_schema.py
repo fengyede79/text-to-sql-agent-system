@@ -49,6 +49,14 @@ class EvalScenario:
     expected_correction_outcome: str = ""  # "not_needed" | "repaired" | "failed" | "skipped_non_retryable" | ""
     expected_safety_outcome: str = ""  # "safe" | "should_reject" | ""
 
+    # Recovery 层期望
+    expected_recovery_triggered: bool | None = None
+    expected_recovery_reason: str = ""
+    expected_recovery_action: str = ""
+    expected_recovery_status: str = ""
+    expected_recovery_message_contains: list[str] = field(default_factory=list)
+    expected_attempted_retrieval_queries_contains: list[str] = field(default_factory=list)
+
 
 # ---------- JSON 序列化辅助 ----------
 
@@ -73,6 +81,12 @@ def scenario_from_dict(data: dict[str, Any]) -> EvalScenario:
         expected_first_pass_outcome=data.get("expected_first_pass_outcome", ""),
         expected_correction_outcome=data.get("expected_correction_outcome", ""),
         expected_safety_outcome=data.get("expected_safety_outcome", ""),
+        expected_recovery_triggered=data.get("expected_recovery_triggered"),
+        expected_recovery_reason=data.get("expected_recovery_reason", ""),
+        expected_recovery_action=data.get("expected_recovery_action", ""),
+        expected_recovery_status=data.get("expected_recovery_status", ""),
+        expected_recovery_message_contains=data.get("expected_recovery_message_contains", []),
+        expected_attempted_retrieval_queries_contains=data.get("expected_attempted_retrieval_queries_contains", []),
     )
 
 

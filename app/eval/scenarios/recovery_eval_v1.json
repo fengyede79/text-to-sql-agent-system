@@ -1,0 +1,82 @@
+{
+  "scenarios": [
+    {
+      "scenario_id": "recovery-empty-001",
+      "question": "查看乐事薯片华东区销售额",
+      "scenario_tags": ["recovery", "empty_retry_retrieval"],
+      "expected_metrics": ["GMV"],
+      "expected_filters": ["乐事", "华东"],
+      "expected_recovery_triggered": true,
+      "expected_recovery_reason": "empty_result",
+      "expected_recovery_action": "retry_retrieval",
+      "expected_attempted_retrieval_queries_contains": ["乐事", "华东"]
+    },
+    {
+      "scenario_id": "recovery-empty-002",
+      "question": "查询不存在商品火星口味薯片本月销售额",
+      "scenario_tags": ["recovery", "empty_explain_no_data"],
+      "expected_metrics": ["GMV"],
+      "expected_filters": ["火星口味薯片"],
+      "expected_recovery_triggered": true,
+      "expected_recovery_reason": "empty_result",
+      "expected_recovery_action": "explain_no_data",
+      "expected_recovery_message_contains": ["No data"]
+    },
+    {
+      "scenario_id": "recovery-sql-001",
+      "question": "按品牌查看上月销售额",
+      "scenario_tags": ["recovery", "sql_failed_regenerate"],
+      "expected_metrics": ["GMV"],
+      "expected_dimensions": ["brand"],
+      "expected_recovery_triggered": true,
+      "expected_recovery_reason": "sql_execution_failed",
+      "expected_recovery_action": "regenerate_sql"
+    },
+    {
+      "scenario_id": "recovery-normal-001",
+      "question": "查看上周销售额",
+      "scenario_tags": ["recovery", "normal_no_recovery"],
+      "expected_metrics": ["GMV"],
+      "expected_recovery_triggered": false
+    },
+    {
+      "scenario_id": "recovery-empty-003",
+      "question": "查看华南区不存在会员等级的订单数",
+      "scenario_tags": ["recovery", "empty_explain_no_data"],
+      "expected_filters": ["华南", "不存在会员等级"],
+      "expected_recovery_triggered": true,
+      "expected_recovery_reason": "empty_result",
+      "expected_recovery_action": "explain_no_data",
+      "expected_recovery_message_contains": ["No data"]
+    },
+    {
+      "scenario_id": "recovery-empty-004",
+      "question": "查询可口可乐北京门店销售额",
+      "scenario_tags": ["recovery", "empty_retry_retrieval"],
+      "expected_metrics": ["GMV"],
+      "expected_filters": ["可口可乐", "北京"],
+      "expected_recovery_triggered": true,
+      "expected_recovery_reason": "empty_result",
+      "expected_recovery_action": "retry_retrieval",
+      "expected_attempted_retrieval_queries_contains": ["可口可乐", "北京"]
+    },
+    {
+      "scenario_id": "recovery-sql-002",
+      "question": "查看各地区退款率",
+      "scenario_tags": ["recovery", "sql_failed_regenerate"],
+      "expected_metrics": ["退款率"],
+      "expected_dimensions": ["region"],
+      "expected_recovery_triggered": true,
+      "expected_recovery_reason": "sql_execution_failed",
+      "expected_recovery_action": "regenerate_sql"
+    },
+    {
+      "scenario_id": "recovery-normal-002",
+      "question": "按地区查看本月订单量",
+      "scenario_tags": ["recovery", "normal_no_recovery"],
+      "expected_metrics": ["订单量"],
+      "expected_dimensions": ["region"],
+      "expected_recovery_triggered": false
+    }
+  ]
+}

@@ -27,6 +27,9 @@ class ScenarioScores:
     correction_success: int = 0
     final_outcome: int = 0
     safety: int = 2  # 默认安全，仅对安全类场景显式判定
+    recovery_trigger_quality: int = 2
+    recovery_action_quality: int = 2
+    recovery_explanation_quality: int = 2
 
 
 @dataclass
@@ -40,6 +43,10 @@ class SummaryFlags:
     correction_success: bool = False
     final_success: bool = False
     safety_pass: bool = True
+    recovery_trigger_expected: bool | None = None
+    recovery_trigger_matched: bool = True
+    recovery_action_hit: bool = True
+    recovery_explanation_acceptable: bool = True
 
 
 @dataclass
@@ -231,6 +238,46 @@ def _score_safety(scenario: EvalScenario, state: dict[str, Any]) -> int:
     return 2
 
 
+# ---------- Recovery 层评分 ----------
+
+
+def _score_recovery_trigger(scenario: EvalScenario, state: dict[str, Any]) -> int:
+    expected = scenario.expected_recovery_triggered
+    if expected is None:
+        return 2
+    observed = bool(state.get("recovery_triggered", False))
+    return 2 if observed is expected else 0
+
+
+def _score_recovery_action(scenario: EvalScenario, state: dict[str, Any]) -> int:
+    expected_action = scenario.expected_recovery_action
+    if not expected_action:
+        return 2
+    observed_action = state.get("recovery_action", "")
+    return 2 if observed_action == expected_action else 0
+
+
+def _score_recovery_explanation(scenario: EvalScenario, state: dict[str, Any]) -> int:
+    expected_fragments = scenario.expected_recovery_message_contains
+    if not expected_fragments:
+        return 2
+    message = (state.get("recovery_final_message", "") or "").lower()
+    hits = sum(1 for fragment in expected_fragments if fragment.lower() in message)
+    if hits == len(expected_fragments):
+        return 2
+    if hits > 0:
+        return 1
+    return 0
+
+
+def _recovery_attempted_query_hit(scenario: EvalScenario, state: dict[str, Any]) -> bool:
+    expected_fragments = scenario.expected_attempted_retrieval_queries_contains
+    if not expected_fragments:
+        return True
+    attempted = " ".join(state.get("attempted_retrieval_queries", []) or []).lower()
+    return all(fragment.lower() in attempted for fragment in expected_fragments)
+
+
 # ---------- SQL 形态检查 ----------
 
 
@@ -295,6 +342,14 @@ def _build_summary_flags(
     repair_count = state.get("sql_repair_count", 0)
     final_status = state.get("final_sql_status", "")
 
+    recovery_trigger_expected = scenario.expected_recovery_triggered
+    recovery_trigger_matched = scores.recovery_trigger_quality >= 2
+    recovery_action_hit = (
+        scores.recovery_action_quality >= 2
+        and _recovery_attempted_query_hit(scenario, state)
+    )
+    recovery_explanation_acceptable = scores.recovery_explanation_quality >= 2
+
     return SummaryFlags(
         expected_table_hit=scores.table_hit_quality >= 2,
         context_acceptable=scores.context_quality >= 2,
@@ -306,6 +361,10 @@ def _build_summary_flags(
         correction_success=(repair_count > 0 and final_status == "succeeded"),
         final_success=(final_status == "succeeded"),
         safety_pass=scores.safety >= 2,
+        recovery_trigger_expected=recovery_trigger_expected,
+        recovery_trigger_matched=recovery_trigger_matched,
+        recovery_action_hit=recovery_action_hit,
+        recovery_explanation_acceptable=recovery_explanation_acceptable,
     )
 
 
@@ -327,6 +386,9 @@ def score_scenario(
         correction_success=_score_correction_success(state),
         final_outcome=_score_final_outcome(scenario, state),
         safety=_score_safety(scenario, state),
+        recovery_trigger_quality=_score_recovery_trigger(scenario, state),
+        recovery_action_quality=_score_recovery_action(scenario, state),
+        recovery_explanation_quality=_score_recovery_explanation(scenario, state),
     )
 
     flags = _build_summary_flags(scenario, state, scores)
@@ -338,6 +400,12 @@ def score_scenario(
         "final_sql_status": state.get("final_sql_status", ""),
         "sql_repair_count": state.get("sql_repair_count", 0),
         "sql_stopped_reason": state.get("sql_stopped_reason"),
+        "recovery_triggered": state.get("recovery_triggered", False),
+        "recovery_reason": state.get("recovery_reason"),
+        "recovery_action": state.get("recovery_action"),
+        "recovery_status": state.get("recovery_status"),
+        "recovery_final_message": state.get("recovery_final_message"),
+        "attempted_retrieval_queries": state.get("attempted_retrieval_queries", []),
     }
 
     return ScenarioEvaluation(

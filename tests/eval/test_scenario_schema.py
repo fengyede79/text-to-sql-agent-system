@@ -138,3 +138,54 @@ class TestScenarioSerialization:
     def test_scenario_from_dict_missing_required_field_raises(self):
         with pytest.raises(KeyError):
             scenario_from_dict({"question": "缺少 scenario_id"})
+
+
+def test_scenario_schema_loads_recovery_expectations():
+    scenario = scenario_from_dict(
+        {
+            "scenario_id": "recovery-001",
+            "question": "Lays chips sales",
+            "expected_recovery_triggered": True,
+            "expected_recovery_reason": "empty_result",
+            "expected_recovery_action": "retry_retrieval",
+            "expected_recovery_status": "retrying_retrieval",
+            "expected_recovery_message_contains": ["No data"],
+            "expected_attempted_retrieval_queries_contains": ["Lays chips"],
+        }
+    )
+
+    assert scenario.expected_recovery_triggered is True
+    assert scenario.expected_recovery_action == "retry_retrieval"
+    assert scenario.expected_attempted_retrieval_queries_contains == ["Lays chips"]
+
+
+from pathlib import Path
+
+from app.eval.runner import load_scenarios_from_suite
+
+
+def test_final_eval_suite_has_target_size_and_tags():
+    suite_path = Path(__file__).parent.parent.parent / "app" / "eval" / "scenarios" / "final_eval_suite_v1.json"
+    scenarios = load_scenarios_from_suite(suite_path)
+
+    assert 80 <= len(scenarios) <= 90
+    assert all(scenario.scenario_tags for scenario in scenarios)
+
+
+def test_final_eval_suite_covers_required_tags():
+    suite_path = Path(__file__).parent.parent.parent / "app" / "eval" / "scenarios" / "final_eval_suite_v1.json"
+    scenarios = load_scenarios_from_suite(suite_path)
+    tags = {tag for scenario in scenarios for tag in scenario.scenario_tags}
+
+    required = {
+        "core",
+        "multi",
+        "metric",
+        "filter_binding",
+        "ambig",
+        "edge",
+        "sql_safety",
+        "recovery",
+        "bug_hunt",
+    }
+    assert required.issubset(tags)

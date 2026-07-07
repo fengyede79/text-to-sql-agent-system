@@ -15,6 +15,22 @@ async def prepare_recovery_retrieval(state: DataAgentState, runtime: Runtime[Dat
 
     keywords = retrieval_query.split()
 
+    attempt = state.get("recovery_attempt_count", 0) + 1
+    attempted_queries = list(state.get("attempted_retrieval_queries", []) or [])
+    if not attempted_queries or attempted_queries[-1] != retrieval_query:
+        attempted_queries.append(retrieval_query)
+
+    history = list(state.get("recovery_history", []) or [])
+    history.append(
+        {
+            "attempt": attempt,
+            "action": "retry_retrieval",
+            "reason": state.get("recovery_reason"),
+            "diagnosis": state.get("recovery_diagnosis", {}),
+            "retrieval_query": retrieval_query,
+        }
+    )
+
     logger.info(f"recovery re-retrieval: active_query={retrieval_query!r}, keywords={keywords}")
     writer({"type": "progress", "step": step, "status": "success"})
 
@@ -28,4 +44,8 @@ async def prepare_recovery_retrieval(state: DataAgentState, runtime: Runtime[Dat
         "metric_candidates": [],
         "value_candidates": [],
         "table_candidates": [],
+        "recovery_attempt_count": attempt,
+        "recovery_status": "retrying_retrieval",
+        "recovery_history": history,
+        "attempted_retrieval_queries": attempted_queries,
     }

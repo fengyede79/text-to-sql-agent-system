@@ -99,6 +99,17 @@ class PreflightConfig:
 
 
 @dataclass
+class SQLSafetyConfig:
+    """AST-backed SQL safety policy configuration."""
+
+    enabled: bool
+    default_limit: int
+    max_limit: int
+    reject_comments: bool
+    reject_select_star: bool
+
+
+@dataclass
 class RecoveryConfig:
     """Controlled recovery agent configuration."""
 
@@ -129,6 +140,7 @@ class AppConfig:
     llm: LLMConfig
     preflight: PreflightConfig
     recovery: RecoveryConfig
+    sql_safety: SQLSafetyConfig
 
 
 # 从当前文件位置回到项目根目录，再定位到 conf/app_config.yaml

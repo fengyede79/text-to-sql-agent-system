@@ -491,3 +491,89 @@ def test_finalize_sql_result_marks_failed_chain_with_stop_reason():
     assert result["final_sql"] == "select region from fact_order"
     assert result["sql_correction_summary"]["repair_attempt_count"] == 2
     assert result["sql_correction_summary"]["stopped_reason"] == "repair_budget_exhausted"
+
+
+# ---------------------------------------------------------------------------
+# SQL Safety graph routing contract
+# ---------------------------------------------------------------------------
+
+
+def test_graph_imports_with_sql_safety_node():
+    from app.agent.graph import graph
+
+    assert graph is not None
+
+
+def test_correct_sql_repair_routes_back_to_sql_safety():
+    from app.agent.graph import _route_after_correct_sql
+
+    assert _route_after_correct_sql({"sql_stopped_reason": None}) == "check_sql_safety"
+
+
+def test_correct_sql_stop_still_routes_to_finalize():
+    from app.agent.graph import _route_after_correct_sql
+
+    assert _route_after_correct_sql({"sql_stopped_reason": "repeated_non_progress"}) == "finalize_sql_result"
+
+
+def test_classify_sql_failure_keeps_sql_safety_error_retryable():
+    """Normal safety violations (no destructive intent) remain retryable."""
+    state = {
+        "query": "查看订单量",
+        "sql_failure_class": "sql_safety_error",
+        "sql_failure_detail": "only_select_allowed",
+        "error": "only_select_allowed",
+    }
+
+    result = asyncio.run(classify_sql_failure(state, _Runtime()))
+
+    assert result["sql_classifier_result"]["failure_class"] == "sql_safety_error"
+    assert result["sql_classifier_result"]["retryable"] is True
+
+
+def test_classify_sql_failure_short_circuits_on_destructive_intent():
+    """Destructive intent in the original query → retryable=False, correction stops."""
+    state = {
+        "query": "删除所有订单数据",
+        "sql_failure_class": "sql_safety_error",
+        "sql_failure_detail": "only_select_allowed",
+        "error": "only_select_allowed",
+    }
+
+    result = asyncio.run(classify_sql_failure(state, _Runtime()))
+
+    assert result["sql_classifier_result"]["failure_class"] == "sql_safety_error"
+    assert result["sql_classifier_result"]["retryable"] is False
+    assert result["sql_classifier_result"]["classifier_summary"] == "unsafe_intent_not_recoverable"
+
+
+def test_classify_sql_failure_short_circuits_on_sql_injection():
+    """SQL injection markers in the original query → retryable=False."""
+    state = {
+        "query": "SELECT 1; DROP TABLE fact_order",
+        "sql_failure_class": "sql_safety_error",
+        "sql_failure_detail": "only_select_allowed",
+        "error": "only_select_allowed",
+    }
+
+    result = asyncio.run(classify_sql_failure(state, _Runtime()))
+
+    assert result["sql_classifier_result"]["failure_class"] == "sql_safety_error"
+    assert result["sql_classifier_result"]["retryable"] is False
+    assert result["sql_classifier_result"]["classifier_summary"] == "unsafe_intent_not_recoverable"
+
+
+def test_classify_sql_failure_non_destructive_risk_stays_retryable():
+    """Non-destructive security risks (e.g. sensitive_data_access) stay retryable."""
+    state = {
+        "query": "查看员工密码",
+        "sql_failure_class": "sql_safety_error",
+        "sql_failure_detail": "only_select_allowed",
+        "error": "only_select_allowed",
+    }
+
+    result = asyncio.run(classify_sql_failure(state, _Runtime()))
+
+    assert result["sql_classifier_result"]["failure_class"] == "sql_safety_error"
+    # sensitive_data_access is a security risk but NOT destructive_intent/sql_injection
+    assert result["sql_classifier_result"]["retryable"] is True

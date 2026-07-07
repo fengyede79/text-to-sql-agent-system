@@ -17,6 +17,20 @@ from app.core.log import logger
 from app.prompt.prompt_loader import load_prompt
 
 
+def _build_recovery_context(state: DataAgentState) -> str:
+    if not state.get("recovery_reason") and not state.get("recovery_diagnosis") and not state.get("recovery_avoid"):
+        return "无恢复上下文"
+    return yaml.dump(
+        {
+            "reason": state.get("recovery_reason"),
+            "diagnosis": state.get("recovery_diagnosis", {}),
+            "avoid": state.get("recovery_avoid", {}),
+            "action": state.get("recovery_action"),
+        },
+        allow_unicode=True,
+        sort_keys=False,
+    )
+
 async def generate_sql(state: DataAgentState, runtime: Runtime[DataAgentContext]):
     """基于已检索和过滤的上下文生成 SQL"""
 
@@ -41,6 +55,7 @@ async def generate_sql(state: DataAgentState, runtime: Runtime[DataAgentContext]
                 "date_info",
                 "db_info",
                 "query",
+                "recovery_context",
             ],
         )
         # SQL 生成节点只需要纯文本 SQL，不能要求模型输出 JSON 或 Markdown 代码块
@@ -60,6 +75,7 @@ async def generate_sql(state: DataAgentState, runtime: Runtime[DataAgentContext]
                 "date_info": yaml.dump(date_info, allow_unicode=True, sort_keys=False),
                 "db_info": yaml.dump(db_info, allow_unicode=True, sort_keys=False),
                 "query": query,
+                "recovery_context": _build_recovery_context(state),
             }
         )
         logger.info(f"生成的SQL：{result}")

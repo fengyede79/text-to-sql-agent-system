@@ -1,0 +1,6 @@
+{
+  "suite_id": "targeted_hardening_30",
+  "scenario_files": [
+    "targeted_hardening_30.json"
+  ]
+}

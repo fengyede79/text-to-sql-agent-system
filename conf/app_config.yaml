@@ -39,7 +39,7 @@ es:
   index_name: data_agent
 
 llm:
-  model_name: qwen-turbo
+  model_name: qwen3-max-2025-09-23
   api_key: ${oc.env:LLM_API_KEY}
   base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
 
@@ -63,3 +63,10 @@ recovery:
   max_sql_regeneration_attempts: 1
   trigger_empty_result: true
   trigger_unfriendly_columns: true
+
+sql_safety:
+  enabled: true
+  default_limit: 200
+  max_limit: 1000
+  reject_comments: true
+  reject_select_star: true

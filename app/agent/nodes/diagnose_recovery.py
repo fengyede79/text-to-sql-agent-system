@@ -120,7 +120,7 @@ async def diagnose_recovery(state: DataAgentState, runtime: Runtime[DataAgentCon
             "recovery_retrieval_query": large_plan.get("retrieval_query"),
             "recovery_target_slots": large_plan.get("target_slots", {}),
             "recovery_avoid": large_plan.get("avoid", {}),
-            "recovery_attempt_count": state.get("recovery_attempt_count", 0) + 1,
+            "recovery_attempt_count": state.get("recovery_attempt_count", 0),
         }
 
     if local_diagnosis is not None:
@@ -131,7 +131,7 @@ async def diagnose_recovery(state: DataAgentState, runtime: Runtime[DataAgentCon
             "recovery_action": action,
             "recovery_source": "local_observer",
             "recovery_diagnosis": local_diagnosis,
-            "recovery_attempt_count": state.get("recovery_attempt_count", 0) + 1,
+            "recovery_attempt_count": state.get("recovery_attempt_count", 0),
         }
 
     writer({"type": "progress", "step": step, "status": "success"})
@@ -139,5 +139,5 @@ async def diagnose_recovery(state: DataAgentState, runtime: Runtime[DataAgentCon
         "recovery_status": RecoveryStatus.FAILED.value,
         "recovery_action": RecoveryAction.STOP.value,
         "recovery_source": "none",
-        "recovery_attempt_count": state.get("recovery_attempt_count", 0) + 1,
+        "recovery_attempt_count": state.get("recovery_attempt_count", 0),
     }

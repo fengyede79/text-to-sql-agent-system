@@ -295,6 +295,21 @@ def test_data_agent_state_has_sql_correction_fields():
 
 
 # ---------------------------------------------------------------------------
+# DataAgentState SQL safety contract
+# ---------------------------------------------------------------------------
+
+
+def test_data_agent_state_has_sql_safety_fields():
+    required_keys = {
+        "sql_safety_result",
+        "sql_safety_status",
+        "sql_safety_violations",
+        "sql_safety_warnings",
+    }
+
+    assert required_keys.issubset(set(DataAgentState.__annotations__.keys()))
+
+# ---------------------------------------------------------------------------
 # DataAgentState recovery contract
 # ---------------------------------------------------------------------------
 
@@ -319,3 +334,12 @@ def test_data_agent_state_has_recovery_fields():
     }
 
     assert required_keys.issubset(set(DataAgentState.__annotations__.keys()))
+
+
+# ---------------------------------------------------------------------------
+# DataAgentState attempted retrieval queries contract
+# ---------------------------------------------------------------------------
+
+
+def test_data_agent_state_has_attempted_retrieval_queries():
+    assert "attempted_retrieval_queries" in DataAgentState.__annotations__

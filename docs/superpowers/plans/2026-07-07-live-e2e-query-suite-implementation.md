@@ -24,6 +24,8 @@
   - CLI entry point for running the live suite after services are started.
 - `tests/e2e/test_live_runner.py`
   - Offline unit tests for parser, classification, aggregation, and fake HTTP streaming behavior.
+- `tests/e2e/__init__.py`
+  - Package marker for E2E runner unit tests.
 - `docs/live_e2e.md`
   - Operator guide for starting services and running the live E2E suite.
 
@@ -110,7 +112,7 @@ Use `apply_patch`:
 
 - [ ] **Step 3: Update tests README**
 
-Edit `tests/README.md` so it no longer claims the deleted files are pytest smoke tests. Replace the live-dependency smoke section with:
+Edit `tests/README.md` so it no longer claims the deleted files are pytest smoke tests. Replace the current live-dependency smoke section from the heading `## ④ 冒烟测试` through the end of the file with:
 
 ```markdown
 ## Live Service E2E
@@ -150,6 +152,7 @@ Expected: commit succeeds.
 
 **Files:**
 - Create: `app/e2e/__init__.py`
+- Create: `tests/e2e/__init__.py`
 - Create: `app/e2e/live_runner.py`
 - Create: `tests/e2e/test_live_runner.py`
 
@@ -225,6 +228,8 @@ Expected: FAIL because `app.e2e.live_runner` does not exist.
 - [ ] **Step 3: Implement live runner data model and parser**
 
 Create `app/e2e/__init__.py` as an empty file.
+
+Create `tests/e2e/__init__.py` as an empty file.
 
 Create `app/e2e/live_runner.py`:
 
@@ -477,28 +482,30 @@ def classify_result(
     outcome: Outcome = "passed"
     failure_reason = ""
 
-    if http_status is not None and http_status >= 400:
+    if elapsed_ms > scenario.timeout_seconds * 1000:
+        outcome = "timeout"
+        failure_reason = f"elapsed {elapsed_ms:.0f}ms exceeded {scenario.timeout_seconds}s"
+    elif http_status is not None and http_status >= 400:
         outcome = "http_error"
         failure_reason = f"http status {http_status}"
     elif parse_errors:
         outcome = "parse_error"
         failure_reason = parse_errors[-1]
-    elif elapsed_ms > scenario.timeout_seconds * 1000:
-        outcome = "timeout"
-        failure_reason = f"elapsed {elapsed_ms:.0f}ms exceeded {scenario.timeout_seconds}s"
     elif missing:
         outcome = "failed"
         failure_reason = f"missing event types: {', '.join(missing)}"
     elif error_messages and not scenario.allow_error:
         outcome = "failed"
         failure_reason = f"unexpected error event: {error_messages[-1]}"
-    elif scenario.expected_result_contains:
+
+    if outcome == "passed" and scenario.expected_result_contains:
         text = _payload_text(result_payloads)
         missing_text = [item for item in scenario.expected_result_contains if item not in text]
         if missing_text:
             outcome = "failed"
             failure_reason = f"result missing text: {', '.join(missing_text)}"
-    elif scenario.expected_error_contains:
+
+    if outcome == "passed" and scenario.expected_error_contains:
         text = "\n".join(error_messages)
         if not any(item in text for item in scenario.expected_error_contains):
             outcome = "failed"
@@ -608,7 +615,7 @@ Expected: PASS.
 Run:
 
 ```bash
-git add app/e2e/__init__.py app/e2e/live_runner.py tests/e2e/test_live_runner.py
+git add app/e2e/__init__.py app/e2e/live_runner.py tests/e2e/__init__.py tests/e2e/test_live_runner.py
 git commit -m "feat: add live e2e runner core"
 ```
 
@@ -747,6 +754,9 @@ async def run_live_scenario(
                     elif event_type == "completed":
                         break
     except TimeoutError:
+        # The timeout cancels the active stream context. The shared httpx client is
+        # closed by run_live_suite after all scenarios, which releases any remaining
+        # connection resources.
         elapsed_ms = (perf_counter() - started) * 1000
         return LiveScenarioResult(
             scenario_id=scenario.scenario_id,

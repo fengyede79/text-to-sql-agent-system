@@ -108,6 +108,7 @@ Create:
 - `app/e2e/live_query_suite_v1.json`
 - `app/e2e/live_runner.py`
 - `app/scripts/run_live_e2e.py`
+- `tests/e2e/__init__.py`
 - `tests/e2e/test_live_runner.py`
 - `docs/live_e2e.md`
 

@@ -1,0 +1,31 @@
+{
+  "batch_id": "aug-001",
+  "source": "model_augmented",
+  "total_count": 500,
+  "validator_pass_rate": 1.0,
+  "duplicate_rate": 0.0,
+  "sampled_count": 150,
+  "sample_rate": 0.3,
+  "manual_pass_rate": 1.0,
+  "category_distribution": {
+    "normal_metric": 0,
+    "dimension": 0,
+    "single_filter": 0,
+    "multi_filter": 0,
+    "time_range": 0,
+    "ranking": 0,
+    "comparison": 0,
+    "ambiguous": 0,
+    "unsupported": 0,
+    "security_risk": 0
+  },
+  "high_risk_review": {
+    "security_risk_review_rate": 1.0,
+    "ambiguous_review_rate": 1.0,
+    "unsupported_review_rate": 0.5,
+    "multi_filter_review_rate": 0.3
+  },
+  "accepted": false,
+  "rejection_reasons": [],
+  "notes": ""
+}

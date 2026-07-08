@@ -1,0 +1,52 @@
+{
+  "split_id": "gold-v1-split-001",
+  "counts": {
+    "train": 100,
+    "dev": 25,
+    "test": 25
+  },
+  "policy_notes": [
+    "smoke_v1 samples remain a sanity-set reference and are placed in train only",
+    "dev and test are drawn only from reviewed gold_v1_working samples",
+    "no sample_id overlap exists across train, dev, and test"
+  ],
+  "category_distribution": {
+    "train": {
+      "metric": 77,
+      "dimension": 55,
+      "time_range": 73,
+      "ranking": 14,
+      "single_filter": 25,
+      "multi_filter": 21,
+      "trend_or_comparison": 33,
+      "ambiguous": 9,
+      "unsupported_or_chitchat": 4,
+      "security_risk": 12
+    },
+    "dev": {
+      "metric": 16,
+      "multi_filter": 11,
+      "time_range": 18,
+      "trend_or_comparison": 7,
+      "dimension": 9,
+      "single_filter": 2,
+      "ranking": 5,
+      "ambiguous": 5,
+      "security_risk": 4,
+      "unsupported_or_chitchat": 2
+    },
+    "test": {
+      "metric": 12,
+      "dimension": 13,
+      "time_range": 13,
+      "single_filter": 6,
+      "trend_or_comparison": 6,
+      "unsupported_or_chitchat": 5,
+      "ranking": 5,
+      "multi_filter": 2,
+      "ambiguous": 4,
+      "security_risk": 4
+    }
+  },
+  "accepted": true
+}

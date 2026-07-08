@@ -319,7 +319,7 @@
         <h1 class="name">张乐</h1>
         <div class="target">
           <span class="target-label">求职意向</span>
-          <span>Agent开发实习生 / AI应用开发实习生</span>
+          <span>AI应用开发实习生 / Python后端开发实习生 / LLM应用工程方向</span>
         </div>
       </div>
       <div class="meta">
@@ -346,6 +346,10 @@
             </a>
           </span>
         </div>
+        <div class="meta-row single">
+          <span class="meta-label">主项目</span>
+          <span class="meta-value">text-to-sql-agent-system / rag-system</span>
+        </div>
       </div>
     </header>
 
@@ -353,10 +357,10 @@
       <h2 class="section-title">专业技能</h2>
       <div class="card skills-block">
         <ul>
-          <li class="skill-item">熟悉 RAG、Agent 与 Text-to-SQL 应用链路设计，能够围绕 preflight、混合检索、上下文组织、SQL 安全校验与有界纠错做针对性优化。</li>
-          <li class="skill-item">熟悉 FastAPI、Flask、SSE、MySQL、SQLAlchemy、FAISS、Qdrant、Elasticsearch 等常用 AI 应用后端组件，能够完成接口联调、服务搭建与状态流转梳理。</li>
-          <li class="skill-item">熟悉离线评测、live E2E 回归、诊断指标设计、结构化日志、request_id 链路追踪与 Docker Compose 本地联调，能够支撑应用调试、验证与持续迭代。</li>
-          <li class="skill-item">理解 AI 应用从意图识别、召回、上下文构造、生成、安全校验、恢复到观测评测优化的完整流程，能够围绕具体 bad case 定位瓶颈并推进收敛。</li>
+          <li class="skill-item">熟悉 RAG、Text-to-SQL 与 Agent 应用链路，理解 preflight、意图/路由判断、上下文组织、工具调用、SQL 安全校验、有界纠错与 Recovery 机制。</li>
+          <li class="skill-item">熟悉 Python Web 后端开发，能够使用 FastAPI / Flask 搭建接口服务，结合 MySQL、SQLAlchemy、SSE、Docker Compose 完成服务联调、状态流转和本地部署。</li>
+          <li class="skill-item">熟悉混合检索与元数据召回，使用过 FAISS、Qdrant、Elasticsearch、BM25、RRF、Metadata Filter 等组件，能够围绕 schema、字段、指标和文档证据构建上下文。</li>
+          <li class="skill-item">熟悉 AI 应用评测与可观测实践，能够通过 pytest、Live E2E、结构化日志、request_id 链路追踪和 bad case 分析支撑系统迭代。</li>
         </ul>
       </div>
     </section>
@@ -367,34 +371,33 @@
       <div class="card project-card">
         <div class="project-head">
           <div class="project-name">面向企业问数场景的 Text2SQL Agent 系统</div>
-          <div class="project-role">AI应用开发</div>
+          <div class="project-role">AI应用后端开发</div>
           <div class="project-time">2026.03 - 2026.06</div>
         </div>
-        <div class="project-summary"><span class="label-inline">项目简介：</span>面向企业结构化数据问数场景的可控 Text-to-SQL Agent，目标不是演示模型会写 SQL，而是把自然语言问数做成可运行、可观测、可评测、可迭代的工程链路。系统覆盖 preflight、元数据召回、证据包筛选、SQL 生成、安全校验、有界纠错、Recovery Agent、SSE 返回与评测闭环。</div>
-        <div class="project-stack">技术栈：Python / FastAPI / React / LangGraph / MySQL / SQLAlchemy / Qdrant / Elasticsearch / sqlglot / SSE</div>
+        <div class="project-summary"><span class="label-inline">项目简介：</span>面向企业结构化数据问数场景，独立实现一套可控 Text-to-SQL Agent 工程原型，覆盖语义预检、元数据召回、SQL 生成、安全校验、有界纠错、Recovery、SSE 返回和 E2E 评测闭环，重点解决 schema 干扰、危险输入、SQL 修复死循环和结果异常恢复问题。</div>
+        <div class="project-stack">技术栈：Python / FastAPI / React / LangGraph / MySQL / SQLAlchemy / Qdrant / Elasticsearch / sqlglot / SSE / pytest / Docker Compose</div>
         <div class="project-summary"><span class="label-inline">技术亮点：</span></div>
         <ul>
-          <li>针对问数请求质量参差、恶意输入不应进入 SQL 链路的问题，设计规则与语义 preflight，并在 SQL 生成后基于 `sqlglot` AST 做确定性安全校验，拦截破坏性意图、注入类输入和高风险查询形态。</li>
-          <li>针对召回信息分散、上下文冗余的问题，设计 `retrieval_selection` 策略层，对表、字段、指标、取值多路召回结果做证据包筛选、预算控制与上下文组装，降低无关 schema 干扰 SQL 生成。</li>
-          <li>针对 SQL 失败难修复、纠错可能死循环的问题，搭建失败分类、有界纠错与 Recovery Agent 链路，支持空结果、异常结果、修复耗尽等恢复场景，并对破坏性意图、`SELECT *`、重复无进展修复做快速终止。</li>
-          <li>针对质量优化缺少闭环的问题，补齐 `/api/query -> service -> runtime` 结构化观测、`EventEnvelope` 事件协议和 `request_id` 链路日志；完成 `85` case 最终评测与 `30` case targeted live E2E 回归，最后一轮 hardening 收敛安全绕过、纠错死循环、子查询别名校验和 429 噪音问题。</li>
+          <li>实现 React -> FastAPI -> QueryService -> QueryRuntime -> LangGraph -> SSE 的分层请求链路，由 QueryRuntime 统一管理单次查询生命周期，并通过事件归一化层输出稳定 SSE 协议。</li>
+          <li>实现字段、指标、字段取值的多路召回与 `retrieval_selection` 证据包筛选，在 SQL 生成前按上下文预算组织 schema/value/metric 证据，降低模型硬猜表字段和指标口径的概率。</li>
+          <li>基于 `sqlglot` AST 实现 SQL 安全校验，覆盖只读约束、多语句、DDL/DML、注释注入、`SELECT *`、未知表列、LIMIT 注入/钳位等场景；同时实现失败分类、修复预算和重复无进展终止，避免纠错链死循环。</li>
+          <li>沉淀评测与观测闭环：离线回归 `299 passed, 0 failed`；针对 85 case 暴露的问题构造 30 case targeted live E2E，验证安全拦截、纠错终止、CTE/子查询、正常问数和 Recovery 行为，其中安全拦截 `12/12`、正常问数 `10/11`、table/metric/recovery 命中率为 `100%`。</li>
         </ul>
       </div>
 
       <div class="card project-card">
         <div class="project-head">
-          <div class="project-name">面向垂直知识库的 RAG 问答系统</div>
+          <div class="project-name">中文食谱知识库 RAG Runtime</div>
           <div class="project-role">AI应用开发</div>
           <div class="project-time">2026.03 - 2026.06</div>
         </div>
-        <div class="project-summary"><span class="label-inline">项目简介：</span>面向中文食谱知识库的端到端 RAG Runtime，目标不是简单调用 LLM API，而是把一次用户请求拆解为安全检查、轮次理解、指代解析、执行计划、检索执行、证据质量判断、上下文打包、答案生成和状态提交，并通过真实服务与真实模型请求完成评测闭环。</div>
+        <div class="project-summary"><span class="label-inline">项目简介：</span>面向中文食谱问答场景，实现一套端到端 RAG Runtime，覆盖数据清洗、索引构建、混合检索、多轮状态管理、上下文打包、结构化生成、SSE 流式输出和真实服务 E2E 评测，重点验证检索、会话状态和评测闭环。</div>
         <div class="project-stack">技术栈：Python / Flask / FAISS / BM25 / RRF / Qwen / SSE / pytest</div>
         <div class="project-summary"><span class="label-inline">技术亮点：</span></div>
         <ul>
-          <li>针对检索、生成和会话状态耦合的问题，拆分 `TurnUnderstanding`、`ReferenceResolution`、`ExecutionPlan`、`RetrievalExecutor`、`ContextPacker` 与 `StateUpdatePolicy`，用 `state_version` 和状态 diff 控制一次 turn 的读写边界。</li>
+          <li>拆分 `TurnUnderstanding`、`ReferenceResolution`、`ExecutionPlan`、`RetrievalExecutor`、`ContextPacker` 与 `StateUpdatePolicy`，用 `state_version` 与状态 diff 控制一次 turn 的读写边界，避免生成函数直接污染会话状态。</li>
           <li>针对单一路径召回覆盖不足、低证据结果易污染回答的问题，构建向量检索、BM25、RRF 融合、Metadata Filter、证据质量判断、受控 fallback 与父文档扩展链路，让生成层只接收裁剪后的可信上下文。</li>
-          <li>针对连续追问、序号引用和当前实体继承容易漂移的问题，支持推荐列表后的“第一个/这个/刚才那个”解析、替换/约束追问、闲聊与越界问题隔离，并为 SSE 流式链路记录 `started -> retrieval_done -> streaming -> completed/aborted` 生命周期。</li>
-          <li>针对效果难复盘的问题，搭建真实 Flask HTTP/SSE Live E2E 测评：基于 `qwen-plus-2025-07-28` 跑通 `85` 轮真实服务请求，Core `50` 通过 `48`、Extended `35` 通过 `29`、综合通过率 `90.6%`，且 `INFRA_ERROR=0`、`RATE_LIMITED=0`。</li>
+          <li>搭建真实 Flask HTTP/SSE Live E2E 测评，基于真实服务和 `qwen-plus-2025-07-28` 完成 `85` 轮验证：Core `50` 通过 `48`、Extended `35` 通过 `29`、综合通过率 `90.6%`，`INFRA_ERROR=0`、`RATE_LIMITED=0`。</li>
         </ul>
       </div>
     </section>

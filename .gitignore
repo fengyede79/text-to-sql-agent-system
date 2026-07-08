@@ -13,6 +13,9 @@
 .venv/
 .uv-cache/
 .pre-commit-cache/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 venv/
 env/
 .env

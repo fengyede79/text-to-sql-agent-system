@@ -1,0 +1,49 @@
+{
+  "batch_id": "gold-v1-batch-c",
+  "source": "human_gold",
+  "new_sample_count": 24,
+  "running_total_count": 102,
+  "validator_pass_rate": 1.0,
+  "duplicate_sample_id_count": 0,
+  "duplicate_input_rate_within_batch": 0.0,
+  "manual_review_rate": 1.0,
+  "manual_pass_rate": 1.0,
+  "batch_category_distribution": {
+    "metric": 17,
+    "dimension": 12,
+    "single_filter": 4,
+    "multi_filter": 7,
+    "time_range": 18,
+    "ranking": 2,
+    "trend_or_comparison": 8,
+    "ambiguous": 3,
+    "unsupported_or_chitchat": 2,
+    "security_risk": 2
+  },
+  "running_category_distribution": {
+    "metric": 71,
+    "dimension": 47,
+    "single_filter": 21,
+    "multi_filter": 24,
+    "time_range": 66,
+    "ranking": 16,
+    "trend_or_comparison": 29,
+    "ambiguous": 12,
+    "unsupported_or_chitchat": 9,
+    "security_risk": 14
+  },
+  "coverage_gaps_to_150_minimums": {
+    "dimension": 0,
+    "single_filter": 0,
+    "multi_filter": 0,
+    "time_range": 0,
+    "ranking": 0,
+    "trend_or_comparison": 0,
+    "ambiguous": 0,
+    "unsupported_or_chitchat": 0,
+    "security_risk": 0
+  },
+  "accepted": true,
+  "rejection_reasons": [],
+  "notes": "Batch C closes every minimum-count requirement for the 150-sample gold_v1 target by sample 102. Batch D and Batch E should optimize primarily for diversity, realism, and hard-case quality rather than quota-filling."
+}

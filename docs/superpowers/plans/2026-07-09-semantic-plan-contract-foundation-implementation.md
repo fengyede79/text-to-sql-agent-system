@@ -15,6 +15,10 @@
 - Do not create training data or eval scripts in this step.
 - Semantic plans output logical slots only; do not accept hallucinated physical `table.column` terms unless they appear verbatim in the original query.
 - Invalid semantic plan output must fail closed with `ValueError`.
+- JSON extraction must tolerate fenced JSON and common explanatory model text, but still fail closed when no JSON object can be parsed.
+- Confidence must be finite and within `[0.0, 1.0]`; `NaN`, `inf`, and `-inf` are invalid.
+- Model-controlled text fields must have explicit length bounds.
+- `build_semantic_keywords()` must reject `max_keywords < 1`.
 - Keep behavior deterministic and covered by unit tests under `tests/semantic_plan/`.
 
 ---
@@ -25,7 +29,7 @@ Create:
 
 - `app/semantic_plan/__init__.py`: package exports for Step 1 public APIs.
 - `app/semantic_plan/types.py`: literals, Pydantic models, model validators, and keyword build result type.
-- `app/semantic_plan/validator.py`: JSON fence stripping and `parse_semantic_plan()`.
+- `app/semantic_plan/validator.py`: robust JSON extraction and `parse_semantic_plan()`.
 - `app/semantic_plan/keyword_builder.py`: deterministic semantic keyword extraction.
 - `tests/semantic_plan/__init__.py`: test package marker.
 - `tests/semantic_plan/test_validator.py`: parser and schema validation tests.
@@ -178,6 +182,17 @@ def test_semantic_plan_rejects_run_query_without_retrieval_signal():
 def test_semantic_plan_rejects_invalid_confidence():
     with pytest.raises(ValidationError):
         SemanticPlan.model_validate(_valid_payload(confidence=1.5))
+
+
+def test_semantic_plan_rejects_non_finite_confidence():
+    for value in [float("nan"), float("inf"), float("-inf")]:
+        with pytest.raises(ValidationError, match="confidence must be finite"):
+            SemanticPlan.model_validate(_valid_payload(confidence=value))
+
+
+def test_semantic_plan_rejects_overlong_reason():
+    with pytest.raises(ValidationError):
+        SemanticPlan.model_validate(_valid_payload(reason="x" * 301))
 ```
 
 - [ ] **Step 2: Run tests to verify they fail**
@@ -198,6 +213,8 @@ Create `app/semantic_plan/types.py`:
 from __future__ import annotations
 
 from typing import Literal
+
+import math
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -226,6 +243,11 @@ FilterSemanticType = Literal[
 ]
 
 
+MAX_QUERY_LENGTH = 500
+MAX_REASON_LENGTH = 300
+MAX_ITEM_LENGTH = 100
+
+
 def _normalize_text_items(value):
     if value is None:
         return []
@@ -241,8 +263,8 @@ def _normalize_text_items(value):
 
 
 class PlanTimeRange(BaseModel):
-    text: str
-    normalized: str | None = None
+    text: str = Field(max_length=MAX_ITEM_LENGTH)
+    normalized: str | None = Field(default=None, max_length=MAX_ITEM_LENGTH)
     grain: TimeGrain | None = None
 
 
@@ -250,11 +272,11 @@ class PlanComparison(BaseModel):
     type: ComparisonType = "none"
     direction: SortDirection | None = None
     limit: int | None = Field(default=None, ge=1, le=100)
-    text: str | None = None
+    text: str | None = Field(default=None, max_length=MAX_ITEM_LENGTH)
 
 
 class PlanFilter(BaseModel):
-    text: str
+    text: str = Field(max_length=MAX_ITEM_LENGTH)
     operator: FilterOperator = "="
     semantic_type: FilterSemanticType = "unknown"
 
@@ -262,7 +284,7 @@ class PlanFilter(BaseModel):
 class SemanticPlan(BaseModel):
     action: SemanticPlanAction
     intent: SemanticPlanIntent
-    normalized_query: str
+    normalized_query: str = Field(max_length=MAX_QUERY_LENGTH)
     metrics: list[str] = Field(default_factory=list)
     dimensions: list[str] = Field(default_factory=list)
     filters: list[PlanFilter] = Field(default_factory=list)
@@ -272,12 +294,27 @@ class SemanticPlan(BaseModel):
     retrieval_queries: list[str] = Field(default_factory=list)
     risk_flags: list[str] = Field(default_factory=list)
     confidence: float = Field(ge=0.0, le=1.0)
-    reason: str
+    reason: str = Field(max_length=MAX_REASON_LENGTH)
 
     @field_validator("metrics", "dimensions", "missing_slots", "retrieval_queries", "risk_flags", mode="before")
     @classmethod
     def _coerce_text_lists(cls, value):
         return _normalize_text_items(value)
+
+    @field_validator("metrics", "dimensions", "missing_slots", "retrieval_queries", "risk_flags")
+    @classmethod
+    def _validate_text_item_lengths(cls, value):
+        for item in value:
+            if len(item) > MAX_ITEM_LENGTH:
+                raise ValueError("semantic plan text item is too long")
+        return value
+
+    @field_validator("confidence")
+    @classmethod
+    def _validate_finite_confidence(cls, value):
+        if not math.isfinite(value):
+            raise ValueError("confidence must be finite")
+        return value
 
     @field_validator("filters", mode="before")
     @classmethod
@@ -373,6 +410,7 @@ git commit -m "feat: add semantic plan contract types"
 **Interfaces:**
 - Consumes: `SemanticPlan`
 - Produces: `strip_json_fences(raw_content: str) -> str`
+- Produces: `extract_json_object(raw_content: str) -> str`
 - Produces: `parse_semantic_plan(raw_content: str, *, original_query: str) -> SemanticPlan`
 
 - [ ] **Step 1: Add failing parser tests**
@@ -380,13 +418,25 @@ git commit -m "feat: add semantic plan contract types"
 Append to `tests/semantic_plan/test_validator.py`:
 
 ```python
-from app.semantic_plan.validator import parse_semantic_plan, strip_json_fences
+from app.semantic_plan.validator import extract_json_object, parse_semantic_plan, strip_json_fences
 
 
 def test_strip_json_fences_handles_json_code_block():
     raw = '```json\n{"action": "run_query"}\n```'
 
     assert strip_json_fences(raw) == '{"action": "run_query"}'
+
+
+def test_extract_json_object_prefers_first_fenced_json_block():
+    raw = 'Here is the plan:\n```json\n{"action": "run_query"}\n```\nHope this helps.'
+
+    assert extract_json_object(raw) == '{"action": "run_query"}'
+
+
+def test_extract_json_object_falls_back_to_first_brace_and_last_brace():
+    raw = 'Here is the plan: {"action": "run_query"} Hope this helps.'
+
+    assert extract_json_object(raw) == '{"action": "run_query"}'
 
 
 def test_parse_semantic_plan_accepts_json_fenced_model_output():
@@ -429,10 +479,14 @@ Create `app/semantic_plan/validator.py`:
 from __future__ import annotations
 
 import json
+import re
 
 from pydantic import ValidationError
 
 from app.semantic_plan.types import SemanticPlan
+
+
+FENCED_JSON_PATTERN = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
 
 
 def strip_json_fences(raw_content: str) -> str:
@@ -446,9 +500,23 @@ def strip_json_fences(raw_content: str) -> str:
     return content
 
 
+def extract_json_object(raw_content: str) -> str:
+    content = raw_content.strip()
+    fenced = FENCED_JSON_PATTERN.search(content)
+    if fenced is not None:
+        return fenced.group(1).strip()
+    if content.startswith("{") and content.endswith("}"):
+        return content
+    start = content.find("{")
+    end = content.rfind("}")
+    if start != -1 and end != -1 and start < end:
+        return content[start : end + 1].strip()
+    return strip_json_fences(content)
+
+
 def parse_semantic_plan(raw_content: str, *, original_query: str) -> SemanticPlan:
     try:
-        payload = json.loads(strip_json_fences(raw_content))
+        payload = json.loads(extract_json_object(raw_content))
         if not payload.get("normalized_query"):
             payload["normalized_query"] = original_query
         if not payload.get("reason"):
@@ -468,7 +536,7 @@ from app.semantic_plan.types import (
     SemanticKeywordBuildResult,
     SemanticPlan,
 )
-from app.semantic_plan.validator import parse_semantic_plan, strip_json_fences
+from app.semantic_plan.validator import extract_json_object, parse_semantic_plan, strip_json_fences
 
 __all__ = [
     "PlanComparison",
@@ -476,6 +544,7 @@ __all__ = [
     "PlanTimeRange",
     "SemanticKeywordBuildResult",
     "SemanticPlan",
+    "extract_json_object",
     "parse_semantic_plan",
     "strip_json_fences",
 ]
@@ -540,6 +609,22 @@ def test_parse_semantic_plan_allows_verbatim_physical_looking_user_input():
     )
 
     assert plan.retrieval_queries == ["fact_order.order_amount"]
+
+
+def test_parse_semantic_plan_allows_version_like_retrieval_query():
+    payload = _valid_payload(retrieval_queries=["v2.0"])
+
+    plan = parse_semantic_plan(json.dumps(payload, ensure_ascii=False), original_query="v2.0版本销售额")
+
+    assert plan.retrieval_queries == ["v2.0"]
+
+
+def test_parse_semantic_plan_allows_lone_where_word():
+    payload = _valid_payload(retrieval_queries=["where"])
+
+    plan = parse_semantic_plan(json.dumps(payload, ensure_ascii=False), original_query="where 门店销售额")
+
+    assert plan.retrieval_queries == ["where"]
 ```
 
 - [ ] **Step 2: Run guardrail tests to verify they fail**
@@ -567,10 +652,13 @@ from pydantic import ValidationError
 from app.semantic_plan.types import SemanticPlan
 
 
-SQL_FRAGMENT_PATTERN = re.compile(
-    r"\b(select|insert|update|delete|drop|alter|create|truncate|from|where|join)\b",
+FENCED_JSON_PATTERN = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
+STRONG_SQL_PATTERN = re.compile(
+    r"\b(select|insert|update|delete|drop|alter|create|truncate)\b",
     re.IGNORECASE,
 )
+WEAK_SQL_PATTERN = re.compile(r"\b(from|where|join)\b", re.IGNORECASE)
+SQL_STRUCTURE_PATTERN = re.compile(r"(\*|;|--)")
 PHYSICAL_IDENTIFIER_PATTERN = re.compile(r"\b[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*\b")
 
 
@@ -585,9 +673,32 @@ def strip_json_fences(raw_content: str) -> str:
     return content
 
 
+def extract_json_object(raw_content: str) -> str:
+    content = raw_content.strip()
+    fenced = FENCED_JSON_PATTERN.search(content)
+    if fenced is not None:
+        return fenced.group(1).strip()
+    if content.startswith("{") and content.endswith("}"):
+        return content
+    start = content.find("{")
+    end = content.rfind("}")
+    if start != -1 and end != -1 and start < end:
+        return content[start : end + 1].strip()
+    return strip_json_fences(content)
+
+
+def _contains_sql_fragment(term: str) -> bool:
+    if STRONG_SQL_PATTERN.search(term):
+        return True
+    return bool(
+        WEAK_SQL_PATTERN.search(term)
+        and (SQL_STRUCTURE_PATTERN.search(term) or PHYSICAL_IDENTIFIER_PATTERN.search(term))
+    )
+
+
 def _validate_retrieval_terms(plan: SemanticPlan, *, original_query: str) -> None:
     for term in plan.retrieval_queries:
-        if SQL_FRAGMENT_PATTERN.search(term):
+        if _contains_sql_fragment(term):
             raise ValueError(f"retrieval query contains SQL fragment: {term}")
         if PHYSICAL_IDENTIFIER_PATTERN.search(term) and term not in original_query:
             raise ValueError(f"retrieval query contains hallucinated physical identifier: {term}")
@@ -595,7 +706,7 @@ def _validate_retrieval_terms(plan: SemanticPlan, *, original_query: str) -> Non
 
 def parse_semantic_plan(raw_content: str, *, original_query: str) -> SemanticPlan:
     try:
-        payload = json.loads(strip_json_fences(raw_content))
+        payload = json.loads(extract_json_object(raw_content))
         if not payload.get("normalized_query"):
             payload["normalized_query"] = original_query
         if not payload.get("reason"):
@@ -732,13 +843,27 @@ def test_build_semantic_keywords_caps_max_keywords():
 
 def test_build_semantic_keywords_reports_empty_candidates():
     result = build_semantic_keywords(
-        _plan(),
+        _plan(
+            retrieval_queries=[" "],
+            metrics=[],
+            dimensions=[],
+            filters=[],
+            time_range={"text": " "},
+            comparison={"type": "none", "text": " "},
+        ),
         confidence_threshold=0.75,
-        max_keywords=0,
+        max_keywords=16,
     )
 
     assert result.semantic_keywords_used is False
     assert result.status == "empty"
+
+
+def test_build_semantic_keywords_rejects_invalid_max_keywords():
+    import pytest
+
+    with pytest.raises(ValueError, match="max_keywords must be at least 1"):
+        build_semantic_keywords(_plan(), confidence_threshold=0.75, max_keywords=0)
 ```
 
 - [ ] **Step 2: Run keyword builder tests to verify they fail**
@@ -777,6 +902,9 @@ def build_semantic_keywords(
     confidence_threshold: float,
     max_keywords: int,
 ) -> SemanticKeywordBuildResult:
+    if max_keywords < 1:
+        raise ValueError("max_keywords must be at least 1")
+
     if plan.action != "run_query" or plan.intent != "data_query":
         return SemanticKeywordBuildResult(
             status="invalid_action",
@@ -837,7 +965,7 @@ from app.semantic_plan.types import (
     SemanticKeywordBuildResult,
     SemanticPlan,
 )
-from app.semantic_plan.validator import parse_semantic_plan, strip_json_fences
+from app.semantic_plan.validator import extract_json_object, parse_semantic_plan, strip_json_fences
 
 __all__ = [
     "PlanComparison",
@@ -846,6 +974,7 @@ __all__ = [
     "SemanticKeywordBuildResult",
     "SemanticPlan",
     "build_semantic_keywords",
+    "extract_json_object",
     "parse_semantic_plan",
     "strip_json_fences",
 ]

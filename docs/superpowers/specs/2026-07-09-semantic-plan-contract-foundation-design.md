@@ -95,13 +95,15 @@ The schema covers:
 
 The validator covers:
 
-- JSON fence stripping
+- robust JSON extraction from fenced or explanatory model output
 - malformed JSON rejection
 - missing default list normalization
 - action/intent consistency
 - clarification quality
 - security-risk quality
 - confidence range
+- finite confidence checks
+- bounded text lengths
 - physical SQL identifier guardrails
 
 The keyword builder covers:
@@ -216,6 +218,19 @@ class SemanticPlan(BaseModel):
     reason: str
 ```
 
+Runtime implementation should add bounded string constraints rather than accept
+unbounded model text. Recommended limits:
+
+- `normalized_query`: max 500 characters
+- `reason`: max 300 characters
+- each metric, dimension, retrieval query, missing slot, and risk flag: max 100
+  characters
+- `PlanFilter.text`, `PlanTimeRange.text`, `PlanComparison.text`: max 100
+  characters
+
+`confidence` must be finite. `NaN`, `inf`, and `-inf` are invalid even if a
+parser can coerce them into Python floats.
+
 ### Validation Rules
 
 The model should validate after field coercion.
@@ -240,13 +255,20 @@ Action-specific rules:
 
 Physical identifier guardrail:
 
-- Reject retrieval terms that look like SQL fragments.
+- Reject retrieval terms with strong SQL operation tokens such as `select`,
+  `insert`, `update`, `delete`, `drop`, `alter`, `create`, or `truncate`.
+- Treat structural SQL words such as `from`, `where`, and `join` as suspicious
+  only when they appear with stronger SQL evidence such as a SQL operation token,
+  `*`, `;`, `--`, or a schema-like `table.column` term.
 - Reject retrieval terms that look like `table.column` physical identifiers
   unless the same term appears verbatim in the original user query.
+- Do not reject ordinary version-like or short dotted phrases such as `v2.0`
+  solely because they contain a dot.
 
 This guardrail is intentionally conservative. A later retrieval layer should
 bind logical terms to physical metadata; the semantic plan should not hallucinate
-physical schema names.
+physical schema names. It should still avoid obvious false positives in mixed
+Chinese/English business text.
 
 ### Validator API
 
@@ -254,6 +276,8 @@ Expose:
 
 ```python
 def strip_json_fences(raw_content: str) -> str
+
+def extract_json_object(raw_content: str) -> str
 
 def parse_semantic_plan(
     raw_content: str,
@@ -267,6 +291,14 @@ Failure mode:
 - Raise `ValueError("semantic plan validation failed: ...")` for malformed JSON,
   invalid schema, action/intent conflicts, or guardrail violations.
 - Do not return partial plans.
+
+JSON extraction should be tolerant of common model formatting:
+
+1. If a fenced ```json block exists, parse the first fenced block.
+2. Otherwise, parse the full stripped content if it is JSON.
+3. Otherwise, extract from the first `{` to the last `}` and parse that object.
+
+If none of those paths produce valid JSON, fail closed.
 
 The failure mode mirrors preflight parsing and makes later fallback simple.
 
@@ -305,6 +337,7 @@ The builder should:
 
 - use only `run_query` + `data_query`
 - require `confidence >= confidence_threshold`
+- require `max_keywords >= 1`
 - remove blanks
 - de-duplicate while preserving order
 - cap output at `max_keywords`
@@ -326,6 +359,8 @@ Test categories:
 - duplicate list items are removed
 - invalid JSON raises `ValueError`
 - invalid confidence raises `ValueError`
+- `NaN`, `inf`, and `-inf` confidence values raise `ValueError`
+- overlong `reason` raises `ValueError`
 - invalid action/intent pair raises `ValueError`
 - `ask_clarification` without missing slots raises `ValueError`
 - `security_risk` without risk flags raises `ValueError`
@@ -333,10 +368,13 @@ Test categories:
 - SQL fragments in retrieval queries raise `ValueError`
 - hallucinated `table.column` retrieval term raises `ValueError`
 - verbatim physical-looking user input can pass the physical-term guardrail
+- `v2.0` style retrieval terms do not trigger the physical identifier guardrail
+- a lone English word such as `where` does not trigger the SQL fragment guardrail
 - keyword builder uses expected order
 - keyword builder rejects low confidence
 - keyword builder rejects non-run actions
 - keyword builder caps max keywords
+- keyword builder rejects `max_keywords < 1`
 
 The tests should not require live MySQL, Qdrant, Elasticsearch, Ollama, LLM
 APIs, FastAPI, or LangGraph execution.

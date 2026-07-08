@@ -229,6 +229,15 @@
       margin-left: auto;
     }
 
+    .project-link {
+      font-size: 11px;
+      color: var(--accent);
+      font-weight: 700;
+      margin-left: auto;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+
     .project-summary {
       margin-top: 5px;
       font-size: 11.5px;
@@ -319,7 +328,7 @@
         <h1 class="name">张乐</h1>
         <div class="target">
           <span class="target-label">求职意向</span>
-          <span>AI应用开发实习生 / Python后端开发实习生 / LLM应用工程方向</span>
+          <span>AI应用开发实习生 / Python后端开发实习生</span>
         </div>
       </div>
       <div class="meta">
@@ -346,10 +355,6 @@
             </a>
           </span>
         </div>
-        <div class="meta-row single">
-          <span class="meta-label">主项目</span>
-          <span class="meta-value">text-to-sql-agent-system / rag-system</span>
-        </div>
       </div>
     </header>
 
@@ -371,7 +376,7 @@
       <div class="card project-card">
         <div class="project-head">
           <div class="project-name">面向企业问数场景的 Text2SQL Agent 系统</div>
-          <div class="project-role">AI应用后端开发</div>
+          <a class="project-link" href="https://github.com/fengyede79/text-to-sql-agent-system">text-to-sql-agent-system</a>
           <div class="project-time">2026.03 - 2026.06</div>
         </div>
         <div class="project-summary"><span class="label-inline">项目简介：</span>面向企业结构化数据问数场景，独立实现一套可控 Text-to-SQL Agent 工程原型，覆盖语义预检、元数据召回、SQL 生成、安全校验、有界纠错、Recovery、SSE 返回和 E2E 评测闭环，重点解决 schema 干扰、危险输入、SQL 修复死循环和结果异常恢复问题。</div>
@@ -388,7 +393,7 @@
       <div class="card project-card">
         <div class="project-head">
           <div class="project-name">中文食谱知识库 RAG Runtime</div>
-          <div class="project-role">AI应用开发</div>
+          <a class="project-link" href="https://github.com/fengyede79/my-rag">rag-system</a>
           <div class="project-time">2026.03 - 2026.06</div>
         </div>
         <div class="project-summary"><span class="label-inline">项目简介：</span>面向中文食谱问答场景，实现一套端到端 RAG Runtime，覆盖数据清洗、索引构建、混合检索、多轮状态管理、上下文打包、结构化生成、SSE 流式输出和真实服务 E2E 评测，重点验证检索、会话状态和评测闭环。</div>

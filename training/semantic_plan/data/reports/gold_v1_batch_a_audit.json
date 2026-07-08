@@ -1,0 +1,49 @@
+{
+  "batch_id": "gold-v1-batch-a",
+  "source": "human_gold",
+  "new_sample_count": 24,
+  "running_total_count": 54,
+  "validator_pass_rate": 1.0,
+  "duplicate_sample_id_count": 0,
+  "duplicate_input_rate_within_batch": 0.0,
+  "manual_review_rate": 1.0,
+  "manual_pass_rate": 1.0,
+  "batch_category_distribution": {
+    "metric": 16,
+    "dimension": 9,
+    "single_filter": 8,
+    "multi_filter": 4,
+    "time_range": 14,
+    "ranking": 3,
+    "trend_or_comparison": 6,
+    "ambiguous": 3,
+    "unsupported_or_chitchat": 2,
+    "security_risk": 4
+  },
+  "running_category_distribution": {
+    "metric": 36,
+    "dimension": 20,
+    "single_filter": 13,
+    "multi_filter": 10,
+    "time_range": 32,
+    "ranking": 7,
+    "trend_or_comparison": 15,
+    "ambiguous": 6,
+    "unsupported_or_chitchat": 5,
+    "security_risk": 9
+  },
+  "coverage_gaps_to_150_minimums": {
+    "dimension": 0,
+    "single_filter": 5,
+    "multi_filter": 8,
+    "time_range": 0,
+    "ranking": 8,
+    "trend_or_comparison": 0,
+    "ambiguous": 4,
+    "unsupported_or_chitchat": 3,
+    "security_risk": 3
+  },
+  "accepted": true,
+  "rejection_reasons": [],
+  "notes": "Batch A establishes the first 24 working gold_v1 samples beyond the 30-sample smoke baseline. Batch B should continue to bias toward ranking, filter-heavy, ambiguous, unsupported, and security-risk cases."
+}

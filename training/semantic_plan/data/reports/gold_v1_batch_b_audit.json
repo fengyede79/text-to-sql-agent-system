@@ -1,0 +1,49 @@
+{
+  "batch_id": "gold-v1-batch-b",
+  "source": "human_gold",
+  "new_sample_count": 24,
+  "running_total_count": 78,
+  "validator_pass_rate": 1.0,
+  "duplicate_sample_id_count": 0,
+  "duplicate_input_rate_within_batch": 0.0,
+  "manual_review_rate": 1.0,
+  "manual_pass_rate": 1.0,
+  "batch_category_distribution": {
+    "metric": 18,
+    "dimension": 15,
+    "single_filter": 4,
+    "multi_filter": 7,
+    "time_range": 16,
+    "ranking": 7,
+    "trend_or_comparison": 6,
+    "ambiguous": 3,
+    "unsupported_or_chitchat": 2,
+    "security_risk": 3
+  },
+  "running_category_distribution": {
+    "metric": 54,
+    "dimension": 35,
+    "single_filter": 17,
+    "multi_filter": 17,
+    "time_range": 48,
+    "ranking": 14,
+    "trend_or_comparison": 21,
+    "ambiguous": 9,
+    "unsupported_or_chitchat": 7,
+    "security_risk": 12
+  },
+  "coverage_gaps_to_150_minimums": {
+    "dimension": 0,
+    "single_filter": 1,
+    "multi_filter": 1,
+    "time_range": 0,
+    "ranking": 1,
+    "trend_or_comparison": 0,
+    "ambiguous": 1,
+    "unsupported_or_chitchat": 1,
+    "security_risk": 0
+  },
+  "accepted": true,
+  "rejection_reasons": [],
+  "notes": "Batch B sharply reduced the remaining coverage deficits. Batch C only needs to close the final minimum-count gaps, after which later batches can focus more on diversity, realism, and hard-case quality."
+}

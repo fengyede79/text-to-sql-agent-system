@@ -1,0 +1,38 @@
+{
+  "batch_id": "gold-v1-final",
+  "source": "human_gold",
+  "baseline_smoke_count": 30,
+  "working_gold_count": 120,
+  "total_count": 150,
+  "validator_pass_rate": 1.0,
+  "duplicate_sample_id_count": 0,
+  "duplicate_input_rate": 0.0,
+  "manual_review_rate": 1.0,
+  "manual_pass_rate": 1.0,
+  "final_category_distribution": {
+    "metric": 105,
+    "dimension": 77,
+    "single_filter": 33,
+    "multi_filter": 34,
+    "time_range": 104,
+    "ranking": 24,
+    "trend_or_comparison": 46,
+    "ambiguous": 18,
+    "unsupported_or_chitchat": 11,
+    "security_risk": 20
+  },
+  "minimum_requirement_gaps": {
+    "dimension": 0,
+    "single_filter": 0,
+    "multi_filter": 0,
+    "time_range": 0,
+    "ranking": 0,
+    "trend_or_comparison": 0,
+    "ambiguous": 0,
+    "unsupported_or_chitchat": 0,
+    "security_risk": 0
+  },
+  "accepted": true,
+  "rejection_reasons": [],
+  "notes": "Gold v1 is complete. The dataset is ready for split assignment, scorer-oriented evaluation work, and model-augmented expansion."
+}

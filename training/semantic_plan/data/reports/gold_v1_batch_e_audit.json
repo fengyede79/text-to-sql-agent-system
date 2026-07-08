@@ -1,0 +1,26 @@
+{
+  "batch_id": "gold-v1-batch-e",
+  "source": "human_gold",
+  "new_sample_count": 24,
+  "running_total_count": 150,
+  "validator_pass_rate": 1.0,
+  "duplicate_sample_id_count": 0,
+  "duplicate_input_rate_within_batch": 0.0,
+  "manual_review_rate": 1.0,
+  "manual_pass_rate": 1.0,
+  "batch_category_distribution": {
+    "metric": 17,
+    "dimension": 16,
+    "single_filter": 6,
+    "multi_filter": 5,
+    "time_range": 19,
+    "ranking": 5,
+    "trend_or_comparison": 8,
+    "ambiguous": 3,
+    "unsupported_or_chitchat": 1,
+    "security_risk": 3
+  },
+  "accepted": true,
+  "rejection_reasons": [],
+  "notes": "Batch E completes the 150-sample gold_v1 target with additional diversity in ranking, pairwise comparison, unsupported, and security-risk prompts."
+}

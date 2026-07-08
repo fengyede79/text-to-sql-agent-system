@@ -1,0 +1,31 @@
+{
+  "batch_id": "smoke-v1",
+  "source": "human_gold",
+  "total_count": 30,
+  "validator_pass_rate": 1.0,
+  "duplicate_sample_id_count": 0,
+  "duplicate_input_rate": 0.0,
+  "manual_review_rate": 1.0,
+  "manual_pass_rate": 1.0,
+  "category_distribution": {
+    "metric": 20,
+    "dimension": 11,
+    "single_filter": 5,
+    "multi_filter": 6,
+    "time_range": 18,
+    "ranking": 4,
+    "trend_or_comparison": 9,
+    "ambiguous": 3,
+    "unsupported_or_chitchat": 3,
+    "security_risk": 5
+  },
+  "high_risk_review": {
+    "security_risk_review_rate": 1.0,
+    "ambiguous_review_rate": 1.0,
+    "unsupported_review_rate": 1.0,
+    "multi_filter_review_rate": 1.0
+  },
+  "accepted": true,
+  "rejection_reasons": [],
+  "notes": "Expanded smoke_v1.jsonl from 10 to 30 human-approved semantic plan samples. This smoke batch is a labeling baseline, not the full 150-sample gold v1 dataset."
+}

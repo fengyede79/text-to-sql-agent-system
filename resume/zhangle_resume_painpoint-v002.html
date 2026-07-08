@@ -387,14 +387,14 @@
           <div class="project-role">AI应用开发</div>
           <div class="project-time">2026.03 - 2026.06</div>
         </div>
-        <div class="project-summary"><span class="label-inline">项目简介：</span>面向垂直知识库场景的 RAG 问答系统，支持检索、路由、上下文组织与多轮会话管理。项目重点解决单一路径召回覆盖不足、复杂文档解析不稳定、会话状态易漂移以及缺少量化评测依据的问题，围绕混合检索、路由判断、上下文组织、会话维护与评测诊断逐步完善知识库问答链路。</div>
-        <div class="project-stack">技术栈：Python / Flask / FAISS / BM25 / RRF / BGE / Qwen / SSE</div>
+        <div class="project-summary"><span class="label-inline">项目简介：</span>面向中文食谱知识库的端到端 RAG Runtime，目标不是简单调用 LLM API，而是把一次用户请求拆解为安全检查、轮次理解、指代解析、执行计划、检索执行、证据质量判断、上下文打包、答案生成和状态提交，并通过真实服务与真实模型请求完成评测闭环。</div>
+        <div class="project-stack">技术栈：Python / Flask / FAISS / BM25 / RRF / Qwen / SSE / pytest</div>
         <div class="project-summary"><span class="label-inline">技术亮点：</span></div>
         <ul>
-          <li>针对单一路径召回覆盖不足、模糊问法命中不稳的问题，搭建 FAISS、BM25、RRF 与 Metadata Filter 组合链路；检索诊断中最终目标纯度 `92.75%`，较初始结果平均提升 `2.02%`。</li>
-          <li>针对复杂文档切分粗糙、上下文污染重的问题，围绕 Markdown、结构化文本与图片混合内容场景优化文档切分、元数据绑定与召回路径组合，提升上下文组织质量。</li>
-          <li>针对连续追问中指代消解差、话题切换易失稳的问题，引入规则路由、语义路由与 LLM 辅助判断，实现指代消解、实体延续、话题切换与历史压缩；基于 `104` 个问题、`128` 轮对话评测，整体通过率 `92.97%`。</li>
-          <li>针对流式与非流式路径状态不一致、效果难复盘的问题，基于 Flask + SSE 提供流式接口，并通过 session hardening 修复状态漂移，同时沉淀检索诊断与多轮评测依据。</li>
+          <li>针对检索、生成和会话状态耦合的问题，拆分 `TurnUnderstanding`、`ReferenceResolution`、`ExecutionPlan`、`RetrievalExecutor`、`ContextPacker` 与 `StateUpdatePolicy`，用 `state_version` 和状态 diff 控制一次 turn 的读写边界。</li>
+          <li>针对单一路径召回覆盖不足、低证据结果易污染回答的问题，构建向量检索、BM25、RRF 融合、Metadata Filter、证据质量判断、受控 fallback 与父文档扩展链路，让生成层只接收裁剪后的可信上下文。</li>
+          <li>针对连续追问、序号引用和当前实体继承容易漂移的问题，支持推荐列表后的“第一个/这个/刚才那个”解析、替换/约束追问、闲聊与越界问题隔离，并为 SSE 流式链路记录 `started -> retrieval_done -> streaming -> completed/aborted` 生命周期。</li>
+          <li>针对效果难复盘的问题，搭建真实 Flask HTTP/SSE Live E2E 测评：基于 `qwen-plus-2025-07-28` 跑通 `85` 轮真实服务请求，Core `50` 通过 `48`、Extended `35` 通过 `29`、综合通过率 `90.6%`，且 `INFRA_ERROR=0`、`RATE_LIMITED=0`。</li>
         </ul>
       </div>
     </section>

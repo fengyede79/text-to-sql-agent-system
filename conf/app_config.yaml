@@ -39,9 +39,11 @@ es:
   index_name: data_agent
 
 llm:
-  model_name: qwen3-max-2025-09-23
+  model_name: qwen-max
   api_key: ${oc.env:LLM_API_KEY}
   base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+  fallback_models:
+    - qwen-plus-2025-07-28
 
 preflight:
   enable_semantic: true

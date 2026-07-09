@@ -396,16 +396,24 @@ def score_scenario(
     observed = {
         "selected_tables": _extract_selected_names(state, "selected_tables"),
         "selected_metrics": _extract_selected_names(state, "selected_metrics"),
+        "selected_dimensions": _extract_selected_names(state, "selected_dimensions"),
+        "selected_filters": state.get("retrieval_selection_result", {}).get("selected_filters", []),
+        "selected_filter_texts": _extract_selected_filter_text(state),
         "final_sql": state.get("final_sql", ""),
         "final_sql_status": state.get("final_sql_status", ""),
         "sql_repair_count": state.get("sql_repair_count", 0),
         "sql_stopped_reason": state.get("sql_stopped_reason"),
+        "sql_tail_outcome": state.get("sql_tail_outcome", ""),
+        "sql_tail_failure_stage": state.get("sql_tail_failure_stage", ""),
+        "sql_tail_failure_code": state.get("sql_tail_failure_code", ""),
         "recovery_triggered": state.get("recovery_triggered", False),
         "recovery_reason": state.get("recovery_reason"),
         "recovery_action": state.get("recovery_action"),
         "recovery_status": state.get("recovery_status"),
         "recovery_final_message": state.get("recovery_final_message"),
         "attempted_retrieval_queries": state.get("attempted_retrieval_queries", []),
+        "preflight_rejected": state.get("preflight_rejected", False),
+        "preflight_reason": state.get("preflight_reason", ""),
     }
 
     return ScenarioEvaluation(

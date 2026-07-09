@@ -29,6 +29,21 @@ async def classify_sql_failure(state: DataAgentState, runtime: Runtime[DataAgent
     writer({"type": "progress", "step": step, "status": "running"})
 
     try:
+        # Short-circuit: contract errors are non-repairable by definition.
+        if state.get("sql_failure_class") == "sql_output_contract_error":
+            writer({"type": "progress", "step": step, "status": "success"})
+            logger.info("sql failure classified as sql_output_contract_error (non-retryable)")
+            return {
+                "sql_failure_class": "sql_output_contract_error",
+                "sql_classifier_result": {
+                    "failure_class": "sql_output_contract_error",
+                    "failure_message": state.get("sql_failure_detail"),
+                    "failure_location": "normalize_sql_output",
+                    "retryable": False,
+                    "classifier_summary": "model_output_violated_sql_contract",
+                },
+            }
+
         # Short-circuit: safety errors are already policy-classified by check_sql_safety.
         # If they fall through the generic classifier they degrade into unknown_error.
         if state.get("sql_failure_class") == "sql_safety_error":

@@ -40,10 +40,32 @@ async def finalize_sql_result(state: DataAgentState, runtime: Runtime[DataAgentC
 
         writer({"type": "progress", "step": step, "status": "success"})
         logger.info(f"sql correction finalized with status={final_status}")
+
+        # Determine tail outcome
+        failure_class = state.get("sql_failure_class")
+        stopped_reason = state.get("sql_stopped_reason")
+        if succeeded:
+            tail_outcome = "success"
+        elif failure_class == "sql_safety_error":
+            tail_outcome = "safe_reject"
+        elif failure_class == "sql_output_contract_error":
+            tail_outcome = "contract_reject"
+        elif stopped_reason == "repeated_non_progress":
+            tail_outcome = "repair_exhausted"
+        elif stopped_reason == "repair_budget_exhausted":
+            tail_outcome = "repair_exhausted"
+        elif stopped_reason == "mixed_output_contract_failure":
+            tail_outcome = "contract_reject"
+        elif final_status == "failed":
+            tail_outcome = "validation_reject"
+        else:
+            tail_outcome = ""
+
         return {
             "final_sql": final_sql,
             "final_sql_status": final_status,
             "sql_correction_summary": sql_correction_summary,
+            "sql_tail_outcome": tail_outcome,
         }
     except Exception as exc:
         logger.error(f"{step} failed: {exc}")

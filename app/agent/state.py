@@ -136,6 +136,13 @@ class SQLClassifierResultState(TypedDict):
     classifier_summary: str
 
 
+class SQLTailNormalizationResultState(TypedDict):
+    status: str
+    normalized_sql: str
+    reason: str
+    raw_text: str
+
+
 class SQLSafetyResultState(TypedDict):
     is_safe: bool
     normalized_sql: str
@@ -211,3 +218,12 @@ class DataAgentState(TypedDict):
     recovery_final_message: str | None
     recovery_source: str | None
     attempted_retrieval_queries: list[str]  # Recovery retrieval queries already attempted.
+
+    # SQL Tail Contract 状态字段
+    raw_sql_output: str
+    normalized_sql_candidate: str
+    sql_output_contract_status: str
+    sql_output_contract_reason: str
+    sql_tail_outcome: str
+    sql_tail_failure_stage: str
+    sql_tail_failure_code: str

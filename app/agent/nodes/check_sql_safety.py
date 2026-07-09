@@ -65,6 +65,8 @@ async def check_sql_safety(state: DataAgentState, runtime: Runtime[DataAgentCont
         "error": detail,
         "sql_failure_class": "sql_safety_error",
         "sql_failure_detail": detail,
+        "sql_tail_failure_stage": "check_sql_safety",
+        "sql_tail_failure_code": result.violations[0] if result.violations else "",
         "sql_validation_result": {
             "is_valid": False,
             "validation_errors": result.violations,

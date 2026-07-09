@@ -179,6 +179,38 @@ def test_finalize_recovery_falls_back_when_no_user_message():
     assert "No data" in result["recovery_final_message"]
 
 
+def test_finalize_recovery_preserves_existing_tail_outcome():
+    """When sql_tail_outcome is already set (e.g. safe_reject), it should be preserved."""
+    state = {
+        "query": "删除所有订单",
+        "recovery_triggered": True,
+        "recovery_action": "stop",
+        "recovery_plan": {},
+        "recovery_attempt_count": 1,
+        "recovery_reason": "sql_execution_failed",
+        "sql_tail_outcome": "safe_reject",
+    }
+
+    result = asyncio.run(finalize_recovery(state, _Runtime()))
+
+    assert result["sql_tail_outcome"] == "safe_reject"
+
+
+def test_finalize_recovery_sets_recovery_exhausted_by_default():
+    state = {
+        "query": "test",
+        "recovery_triggered": True,
+        "recovery_action": "stop",
+        "recovery_plan": {},
+        "recovery_attempt_count": 1,
+        "recovery_reason": "empty_result",
+    }
+
+    result = asyncio.run(finalize_recovery(state, _Runtime()))
+
+    assert result["sql_tail_outcome"] == "recovery_exhausted"
+
+
 def test_diagnose_recovery_does_not_increment_action_count():
     state = {
         "query": "Lays chips sales",

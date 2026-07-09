@@ -71,9 +71,15 @@ def render_known_issues_markdown(evaluations: list[ScenarioEvaluation]) -> str:
                 f"- Tags: {tags}",
                 f"- Likely failure layer: {layer}",
                 f"- Final SQL status: {status}",
-                "",
             ]
         )
+        tail_stage = ev.observed.get("sql_tail_failure_stage", "")
+        tail_code = ev.observed.get("sql_tail_failure_code", "")
+        if tail_stage:
+            lines.append(f"- Tail failure stage: {tail_stage}")
+        if tail_code:
+            lines.append(f"- Tail failure code: {tail_code}")
+        lines.append("")
     return "\n".join(lines)
 
 

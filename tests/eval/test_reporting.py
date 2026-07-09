@@ -57,3 +57,15 @@ def test_render_known_issues_markdown_lists_failed_cases():
     assert "# Known Issues" in markdown
     assert "filter-001" in markdown
     assert "filter_binding" in markdown
+
+
+def test_render_known_issues_includes_tail_failure_metadata():
+    ev = _evaluation("tail-001", ["sql_contract"], final_success=False, filter_hit=0)
+    ev.observed["question"] = "查看订单"
+    ev.observed["sql_tail_failure_stage"] = "normalize_sql_output"
+    ev.observed["sql_tail_failure_code"] = "mixed_sql_and_explanation"
+
+    markdown = render_known_issues_markdown([ev])
+
+    assert "normalize_sql_output" in markdown
+    assert "mixed_sql_and_explanation" in markdown

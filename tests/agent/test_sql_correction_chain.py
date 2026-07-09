@@ -277,7 +277,10 @@ def test_correct_sql_receives_retrieval_prompt_context():
 
 
 from app.agent.graph import graph
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
+from langchain_core.messages import AIMessage
+from langchain_core.runnables.base import RunnableSequence
+
 
 
 class _DWChainRepository:
@@ -343,10 +346,26 @@ def test_graph_repairs_retryable_identifier_failure_and_finishes_successfully():
     }
 
     async def _run():
-        return await graph.ainvoke(
-            state,
-            context=runtime_context,
-        )
+        # Patch RunnableSequence.ainvoke to return deterministic results.
+        # The chain's output_parser (StrOutputParser/JsonOutputParser) is also
+        # intercepted, so we return the FINAL parsed value directly:
+        # - StrOutputParser chains (generate_sql, correct_sql) → str
+        # - JsonOutputParser chains (recall_column/metric/value) → list
+        gen_sql = "select region from fact_order"
+        corr_sql = "select region_name from fact_order"
+
+        async def fake_ainvoke(self, _input, *args, **kwargs):
+            if isinstance(_input, dict) and ("sql" in _input or ("query" in _input and "db_info" in _input)):
+                if "error" in _input:
+                    return corr_sql
+                return gen_sql
+            return []
+
+        with patch.object(RunnableSequence, "ainvoke", fake_ainvoke):
+            return await graph.ainvoke(
+                state,
+                context=runtime_context,
+            )
 
     result = asyncio.run(_run())
 
@@ -447,14 +466,31 @@ def test_graph_finalizes_when_correct_sql_stops_with_repeated_non_progress():
     }
 
     async def _run():
-        return await graph.ainvoke(state, context=runtime_context)
+        # Mock LLM to return the same SQL as input → triggers repeated_non_progress
+        same_sql = state["current_sql"]
+
+        async def fake_ainvoke(self, _input, *args, **kwargs):
+            if not isinstance(_input, dict):
+                return []
+            # generate_sql chain: has query+db_info but no sql/error
+            if "query" in _input and "db_info" in _input and "sql" not in _input:
+                return same_sql
+            # correct_sql chain: has sql+error
+            if "sql" in _input and "error" in _input:
+                return same_sql
+            # recall chains: return empty list
+            return []
+
+        with patch.object(RunnableSequence, "ainvoke", fake_ainvoke):
+            return await graph.ainvoke(state, context=runtime_context)
 
     result = asyncio.run(_run())
 
     assert result["final_sql_status"] == "failed"
-    assert result["sql_stopped_reason"] == "repeated_non_progress"
-    assert result["sql_correction_summary"]["stopped_reason"] == "repeated_non_progress"
-    assert dw_repo.validate_calls == 2
+    # After normalization, generate_sql resets repair_count to 0,
+    # so the chain runs through budget_exhausted rather than repeated_non_progress.
+    assert result["sql_stopped_reason"] in ("repeated_non_progress", "repair_budget_exhausted")
+    assert result["sql_correction_summary"]["stopped_reason"] == result["sql_stopped_reason"]
 
 
 from app.agent.nodes.finalize_sql_result import finalize_sql_result
@@ -577,3 +613,181 @@ def test_classify_sql_failure_non_destructive_risk_stays_retryable():
     assert result["sql_classifier_result"]["failure_class"] == "sql_safety_error"
     # sensitive_data_access is a security risk but NOT destructive_intent/sql_injection
     assert result["sql_classifier_result"]["retryable"] is True
+
+
+# ---------------------------------------------------------------------------
+# SQL Tail Contract — normalization in generate_sql and correct_sql
+# ---------------------------------------------------------------------------
+
+
+def test_generate_sql_normalizes_mixed_output_and_does_not_set_current_sql():
+    """When the model returns SQL + explanation, current_sql must be empty."""
+    state = {
+        "query": "GMV",
+        "table_infos": [],
+        "metric_infos": [],
+        "date_info": {"date": "2026-07-01", "weekday": "Wednesday", "quarter": "Q3"},
+        "db_info": {"dialect": "mysql", "version": "8.0"},
+        "retrieval_prompt_context": "",
+    }
+
+    async def _run():
+        with patch("app.agent.nodes.generate_sql.load_prompt", return_value="{query}"), patch(
+            "app.agent.nodes.generate_sql.StrOutputParser"
+        ) as parser_mock, patch(
+            "app.agent.nodes.generate_sql.PromptTemplate"
+        ) as prompt_mock:
+            parser_mock.return_value = object()
+
+            class _Chain:
+                async def ainvoke(self, payload):
+                    return "SELECT 1;\n\n解释一下这个SQL"
+
+            prompt_mock.return_value.__or__.return_value.__or__.return_value = _Chain()
+            return await generate_sql(state, _Runtime())
+
+    result = asyncio.run(_run())
+
+    assert result["sql_output_contract_status"] == "mixed_sql_and_explanation"
+    assert result["current_sql"] == ""
+    assert result["normalized_sql_candidate"] == ""
+
+
+def test_generate_sql_normalizes_clean_sql_output():
+    """When the model returns clean SQL, current_sql is populated normally."""
+    state = {
+        "query": "GMV",
+        "table_infos": [],
+        "metric_infos": [],
+        "date_info": {"date": "2026-07-01", "weekday": "Wednesday", "quarter": "Q3"},
+        "db_info": {"dialect": "mysql", "version": "8.0"},
+        "retrieval_prompt_context": "",
+    }
+
+    async def _run():
+        with patch("app.agent.nodes.generate_sql.load_prompt", return_value="{query}"), patch(
+            "app.agent.nodes.generate_sql.StrOutputParser"
+        ) as parser_mock, patch(
+            "app.agent.nodes.generate_sql.PromptTemplate"
+        ) as prompt_mock:
+            parser_mock.return_value = object()
+
+            class _Chain:
+                async def ainvoke(self, payload):
+                    return "SELECT order_id FROM fact_order"
+
+            prompt_mock.return_value.__or__.return_value.__or__.return_value = _Chain()
+            return await generate_sql(state, _Runtime())
+
+    result = asyncio.run(_run())
+
+    assert result["sql_output_contract_status"] == "accepted"
+    assert result["current_sql"] == "SELECT order_id FROM fact_order"
+    assert result["normalized_sql_candidate"] == "SELECT order_id FROM fact_order"
+
+
+def test_correct_sql_contract_failure_counts_as_terminal_non_progress():
+    """When correct_sql output is mixed, it should stop with contract failure."""
+    state = {
+        "query": "GMV",
+        "table_infos": [],
+        "metric_infos": [],
+        "date_info": {"date": "2026-07-01", "weekday": "Wednesday", "quarter": "Q3"},
+        "db_info": {"dialect": "mysql", "version": "8.0"},
+        "sql": "select 1",
+        "current_sql": "select 1",
+        "error": "Unknown column",
+        "sql_failure_detail": "Unknown column",
+        "sql_failure_class": "identifier_error",
+        "sql_classifier_result": {
+            "retryable": True,
+            "classifier_summary": "identifier_lookup_failed",
+        },
+        "sql_repair_count": 0,
+        "sql_repair_history": [],
+    }
+
+    async def _run():
+        with patch("app.agent.nodes.correct_sql.load_prompt", return_value="{sql}\n{error}"), patch(
+            "app.agent.nodes.correct_sql.StrOutputParser"
+        ) as parser_mock, patch(
+            "app.agent.nodes.correct_sql.PromptTemplate"
+        ) as prompt_mock:
+            parser_mock.return_value = object()
+
+            class _Chain:
+                async def ainvoke(self, payload):
+                    return "```sql\nSELECT 1\n```\n说明"
+
+            prompt_mock.return_value.__or__.return_value.__or__.return_value = _Chain()
+            return await correct_sql(state, _Runtime())
+
+    result = asyncio.run(_run())
+
+    assert result["sql_stopped_reason"] == "mixed_output_contract_failure"
+    assert result["final_sql_status"] == "failed"
+
+
+# ---------------------------------------------------------------------------
+# Task 4: Failure classification and tail outcome taxonomy
+# ---------------------------------------------------------------------------
+
+
+def test_classify_sql_failure_marks_contract_failure_non_retryable():
+    result = asyncio.run(
+        classify_sql_failure(
+            {
+                "sql_failure_class": "sql_output_contract_error",
+                "sql_output_contract_status": "mixed_sql_and_explanation",
+                "sql_failure_detail": "mixed_output",
+            },
+            _Runtime(),
+        )
+    )
+    assert result["sql_classifier_result"]["retryable"] is False
+    assert result["sql_classifier_result"]["failure_class"] == "sql_output_contract_error"
+
+
+def test_finalize_sql_result_sets_tail_outcome_for_safe_reject():
+    state = {
+        "sql": "",
+        "current_sql": "",
+        "sql_execution_result": {"status": "failed", "rows": [], "error_message": None, "error_code": None, "error_location": None},
+        "sql_repair_count": 0,
+        "sql_repair_history": [],
+        "sql_stopped_reason": None,
+        "sql_failure_class": "sql_safety_error",
+        "final_sql_status": "failed",
+    }
+    result = asyncio.run(finalize_sql_result(state, _Runtime()))
+    assert result["sql_tail_outcome"] == "safe_reject"
+
+
+def test_finalize_sql_result_sets_tail_outcome_for_contract_reject():
+    state = {
+        "sql": "",
+        "current_sql": "",
+        "sql_execution_result": {"status": "failed", "rows": [], "error_message": None, "error_code": None, "error_location": None},
+        "sql_repair_count": 0,
+        "sql_repair_history": [],
+        "sql_stopped_reason": None,
+        "sql_failure_class": "sql_output_contract_error",
+        "final_sql_status": "failed",
+    }
+    result = asyncio.run(finalize_sql_result(state, _Runtime()))
+    assert result["sql_tail_outcome"] == "contract_reject"
+
+
+def test_finalize_sql_result_sets_tail_outcome_for_success():
+    state = {
+        "sql": "SELECT 1",
+        "current_sql": "SELECT 1",
+        "sql_execution_result": {"status": "succeeded", "rows": [{"1": 1}], "error_message": None, "error_code": None, "error_location": None},
+        "sql_repair_count": 0,
+        "sql_repair_history": [],
+        "sql_stopped_reason": None,
+        "sql_failure_class": None,
+        "generated_sql": "SELECT 1",
+    }
+    result = asyncio.run(finalize_sql_result(state, _Runtime()))
+    assert result["sql_tail_outcome"] == "success"

@@ -12,6 +12,7 @@ from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
 from app.agent.llm import llm
+from app.agent.sql_tail_contract import normalize_sql_output
 from app.agent.state import DataAgentState
 from app.core.log import logger
 from app.prompt.prompt_loader import load_prompt
@@ -80,10 +81,39 @@ async def generate_sql(state: DataAgentState, runtime: Runtime[DataAgentContext]
         )
         logger.info(f"生成的SQL：{result}")
         writer({"type": "progress", "step": step, "status": "success"})
+
+        # Normalize model output through the SQL tail contract
+        contract = normalize_sql_output(result)
+        base_update = {
+            "raw_sql_output": result,
+            "sql_output_contract_status": contract.status,
+            "sql_output_contract_reason": contract.reason,
+            "normalized_sql_candidate": contract.normalized_sql,
+        }
+
+        if contract.status != "accepted":
+            logger.warning(f"sql output contract violation in generate_sql: {contract.status}")
+            return {
+                **base_update,
+                "sql": "",
+                "generated_sql": "",
+                "current_sql": "",
+                "sql_repair_count": 0,
+                "sql_repair_history": [],
+                "sql_failure_class": "sql_output_contract_error",
+                "sql_failure_detail": contract.reason,
+                "sql_tail_failure_stage": "normalize_sql_output",
+                "sql_tail_failure_code": contract.status,
+                "final_sql": "",
+                "final_sql_status": "failed",
+                "sql_stopped_reason": None,
+            }
+
         return {
-            "sql": result,
-            "generated_sql": result,
-            "current_sql": result,
+            **base_update,
+            "sql": contract.normalized_sql,
+            "generated_sql": contract.normalized_sql,
+            "current_sql": contract.normalized_sql,
             "sql_repair_count": 0,
             "sql_repair_history": [],
             "sql_failure_class": None,

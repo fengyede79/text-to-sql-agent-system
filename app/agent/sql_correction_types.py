@@ -12,7 +12,20 @@ SQLFailureClass = Literal[
     "empty_result_or_suspicious_result",
     "unknown_error",
     "non_retryable_error",
+    "sql_output_contract_error",
 ]
+
+
+TERMINAL_STOP_REASONS = {
+    "unsafe_request",
+    "mixed_output_contract_failure",
+    "multiple_sql_candidates",
+    "repeated_non_progress",
+    "repair_budget_exhausted",
+    "non_retryable_validation_failure",
+    "non_retryable_error",
+    "unknown_error",
+}
 
 
 @dataclass

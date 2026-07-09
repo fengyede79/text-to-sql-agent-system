@@ -160,16 +160,42 @@ def _validate_columns(expression: exp.Expression, schema: dict[str, set[str]]) -
     aliases = _table_aliases(expression)
     virtual = _virtual_table_names(expression)
     inner_cols = _inner_scope_column_ids(expression)
+    projection_aliases = _projection_aliases(expression)
     all_column_owners: dict[str, list[str]] = {}
     for table_name, columns in schema.items():
         for column in columns:
             all_column_owners.setdefault(column, []).append(table_name)
 
     for column in expression.find_all(exp.Column):
-        if id(column) in inner_cols:
-            continue
         column_name = column.name
         table_name = _column_table(column, aliases)
+
+        # Inner-scope columns (inside CTE/subquery bodies):
+        # - If qualified with a virtual table name → skip (CTE/subquery reference)
+        # - If qualified with a physical table → validate normally
+        # - If unqualified → only flag as unknown if not in ANY table
+        #   (ambiguity is relaxed because CTE scope may resolve the reference)
+        if id(column) in inner_cols:
+            if table_name is not None and table_name in virtual:
+                continue
+            if table_name is not None:
+                # Qualified with a physical table — validate normally
+                if table_name not in schema:
+                    violations.append(f"unknown_table:{table_name}")
+                elif column_name not in schema[table_name]:
+                    violations.append(f"unknown_column:{table_name}.{column_name}")
+                continue
+            # Unqualified inner column: only reject if truly unknown everywhere
+            if column_name not in all_column_owners:
+                violations.append(f"unknown_column:{column_name}")
+            continue
+
+        # Skip unqualified columns that match a projection alias
+        # (e.g. ORDER BY total_sales where total_sales is a SELECT alias)
+        if table_name is None and column_name in projection_aliases:
+            if _is_in_order_by_or_alias_context(column, expression):
+                continue
+
         if table_name is not None:
             # Skip validation for columns qualified with a virtual alias (CTE/subquery)
             if table_name in virtual:
@@ -189,6 +215,40 @@ def _validate_columns(expression: exp.Expression, schema: dict[str, set[str]]) -
             violations.append(f"ambiguous_column:{column_name}")
 
     return violations
+
+
+def _projection_aliases(expression: exp.Expression) -> set[str]:
+    """Collect aliases defined in the outer SELECT projection list."""
+    outer_select = expression if isinstance(expression, exp.Select) else None
+    if outer_select is None and isinstance(expression, exp.With):
+        # For WITH queries, the main SELECT is the top-level statement
+        outer_select = expression.this if isinstance(expression.this, exp.Select) else None
+    if outer_select is None:
+        return set()
+    aliases: set[str] = set()
+    for proj in outer_select.expressions:
+        alias = proj.alias_or_name
+        if alias and proj.alias:
+            aliases.add(alias)
+    return aliases
+
+
+def _is_in_order_by_or_alias_context(column: exp.Column, expression: exp.Expression) -> bool:
+    """Check if a column node is inside an ORDER BY clause or similar alias-legal context."""
+    parent = column.parent
+    while parent is not None:
+        if isinstance(parent, exp.Order):
+            return True
+        if isinstance(parent, exp.Select):
+            # Check if this column is directly in ORDER BY of this SELECT
+            order = parent.args.get("order")
+            if order is not None:
+                for col_in_order in order.find_all(exp.Column):
+                    if id(col_in_order) == id(column):
+                        return True
+            return False
+        parent = parent.parent
+    return False
 
 
 def _ensure_limit(expression: exp.Expression, default_limit: int, max_limit: int) -> tuple[exp.Expression, bool, list[str]]:

@@ -18,6 +18,7 @@ _TABLE_INFOS = [
             {"name": "order_quantity"},
             {"name": "customer_id"},
             {"name": "product_id"},
+            {"name": "region_id"},
         ],
     },
     {
@@ -462,3 +463,69 @@ def test_check_sql_safety_node_writes_failure_state_without_raising():
     assert result["sql_safety_result"]["is_safe"] is False
     assert result["sql_failure_class"] == "sql_safety_error"
     assert "only_select_allowed" in result["error"]
+
+
+# ---------- Alias / CTE / Window function acceptance ----------
+
+
+def test_check_sql_safety_allows_order_by_projection_alias():
+    sql = (
+        "SELECT r.region_name, SUM(f.order_amount) AS total_sales "
+        "FROM fact_order f "
+        "JOIN dim_region r ON f.region_id = r.region_id "
+        "GROUP BY r.region_name "
+        "ORDER BY total_sales DESC "
+        "LIMIT 1"
+    )
+    result = check_sql_safety(sql, table_infos=_TABLE_INFOS, **_KW)
+    assert result.is_safe is True, f"unexpected violations: {result.violations}"
+
+
+def test_check_sql_safety_allows_window_alias_in_order_by():
+    sql = (
+        "SELECT r.region_name, "
+        "RANK() OVER (ORDER BY SUM(f.order_amount) DESC) AS sales_rank "
+        "FROM fact_order f "
+        "JOIN dim_region r ON f.region_id = r.region_id "
+        "GROUP BY r.region_name "
+        "ORDER BY sales_rank ASC "
+        "LIMIT 10"
+    )
+    result = check_sql_safety(sql, table_infos=_TABLE_INFOS, **_KW)
+    assert result.is_safe is True, f"unexpected violations: {result.violations}"
+
+
+def test_check_sql_safety_allows_having_alias_reference():
+    sql = (
+        "SELECT p.product_name, SUM(f.order_amount) AS total "
+        "FROM fact_order f "
+        "JOIN dim_product p ON f.product_id = p.product_id "
+        "GROUP BY p.product_name "
+        "HAVING SUM(f.order_amount) > 100 "
+        "LIMIT 10"
+    )
+    result = check_sql_safety(sql, table_infos=_TABLE_INFOS, **_KW)
+    assert result.is_safe is True, f"unexpected violations: {result.violations}"
+
+
+def test_check_sql_safety_rejects_unknown_column_inside_cte_body():
+    """CTE 内部的未知物理列必须被拦截，不能因为 inner scope 跳过而漏检。"""
+    sql = (
+        "WITH x AS (SELECT nonexistent_col FROM fact_order) "
+        "SELECT order_id FROM x LIMIT 1"
+    )
+    result = check_sql_safety(sql, table_infos=_TABLE_INFOS, **_KW)
+    assert result.is_safe is False
+    assert any("unknown_column" in v and "nonexistent_col" in v for v in result.violations)
+
+
+def test_check_sql_safety_rejects_unknown_column_inside_subquery_body():
+    """子查询内部的未知物理列同样必须被拦截。"""
+    sql = (
+        "SELECT sub.order_id FROM ("
+        "  SELECT bogus_col FROM fact_order"
+        ") sub LIMIT 10"
+    )
+    result = check_sql_safety(sql, table_infos=_TABLE_INFOS, **_KW)
+    assert result.is_safe is False
+    assert any("unknown_column" in v and "bogus_col" in v for v in result.violations)

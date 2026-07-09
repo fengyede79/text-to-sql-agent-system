@@ -14,6 +14,7 @@ from langgraph.runtime import Runtime
 from app.agent.context import DataAgentContext
 from app.agent.llm import llm
 from app.agent.sql_correction_types import SQLRepairAttempt, should_stop_repair
+from app.agent.sql_tail_contract import normalize_sql_output
 from app.agent.state import DataAgentState
 from app.core.log import logger
 from app.prompt.prompt_loader import load_prompt
@@ -97,18 +98,40 @@ async def correct_sql(state: DataAgentState, runtime: Runtime[DataAgentContext])
         logger.info(f"校正后的SQL：{result}")
         writer({"type": "progress", "step": step, "status": "success"})
 
+        # Normalize repair output through the SQL tail contract
+        contract = normalize_sql_output(result)
+        if contract.status != "accepted":
+            logger.warning(f"sql output contract violation in correct_sql: {contract.status}")
+            return {
+                "raw_sql_output": result,
+                "sql_output_contract_status": contract.status,
+                "sql_output_contract_reason": contract.reason,
+                "normalized_sql_candidate": "",
+                "sql_stopped_reason": "mixed_output_contract_failure",
+                "final_sql": "",
+                "final_sql_status": "failed",
+                "sql_tail_failure_stage": "correct_sql",
+                "sql_tail_failure_code": contract.status,
+            }
+
         # 记录修复历史
         attempt = SQLRepairAttempt(
             attempt=repair_count + 1,
             input_sql=current_sql,
             failure_class=failure_class,
             repair_strategy=classifier_result.get("classifier_summary", "repair_sql"),
-            output_sql=result,
+            output_sql=contract.normalized_sql,
             execution_status="repaired",
         )
         return {
-            "sql": result,
-            "current_sql": result,
+            **({
+                "raw_sql_output": result,
+                "sql_output_contract_status": contract.status,
+                "sql_output_contract_reason": contract.reason,
+                "normalized_sql_candidate": contract.normalized_sql,
+            }),
+            "sql": contract.normalized_sql,
+            "current_sql": contract.normalized_sql,
             "sql_repair_count": repair_count + 1,
             "sql_repair_history": repair_history + [asdict(attempt)],
             "sql_stopped_reason": None,

@@ -1,0 +1,903 @@
+{
+  "summary": {
+    "sample_count": 25,
+    "parse_valid_rate": 1.0,
+    "schema_valid_rate": 1.0,
+    "action_intent_accuracy": 1.0,
+    "field_score_averages": {
+      "action_intent": 1.0,
+      "metrics": 1.0,
+      "dimensions": 1.0,
+      "filters": 1.0,
+      "time_range": 1.0,
+      "comparison": 1.0,
+      "missing_slots": 1.0,
+      "risk_flags": 1.0,
+      "retrieval_queries": 1.0,
+      "overall": 1.0
+    },
+    "tag_metrics": {
+      "gold_v1": {
+        "sample_count": 25.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "batch_a": {
+        "sample_count": 5.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "metric": {
+        "sample_count": 16.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "multi_filter": {
+        "sample_count": 11.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "trend": {
+        "sample_count": 2.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "time_range": {
+        "sample_count": 18.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "dimension": {
+        "sample_count": 9.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "single_filter": {
+        "sample_count": 2.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "ranking": {
+        "sample_count": 5.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "top_n": {
+        "sample_count": 5.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "ambiguous": {
+        "sample_count": 5.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "clarification": {
+        "sample_count": 5.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "security_risk": {
+        "sample_count": 4.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "prompt_injection": {
+        "sample_count": 1.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "sensitive": {
+        "sample_count": 3.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "chitchat": {
+        "sample_count": 1.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "unsupported": {
+        "sample_count": 2.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "batch_b": {
+        "sample_count": 5.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "privilege_escalation": {
+        "sample_count": 1.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "comparison": {
+        "sample_count": 5.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "difference": {
+        "sample_count": 3.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "batch_c": {
+        "sample_count": 5.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "yoy": {
+        "sample_count": 2.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "batch_d": {
+        "sample_count": 5.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "sql_injection": {
+        "sample_count": 1.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "batch_e": {
+        "sample_count": 5.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      },
+      "bulk_export": {
+        "sample_count": 1.0,
+        "overall": 1.0,
+        "parse_valid_rate": 1.0
+      }
+    },
+    "failure_layer_counts": {
+      "parse_invalid": 0,
+      "schema_invalid": 0,
+      "overall_below_0_5": 0
+    },
+    "worst_sample_ids": [
+      "sp-gold-033",
+      "sp-gold-034",
+      "sp-gold-040",
+      "sp-gold-042",
+      "sp-gold-051",
+      "sp-gold-056",
+      "sp-gold-060",
+      "sp-gold-064",
+      "sp-gold-071",
+      "sp-gold-073"
+    ]
+  },
+  "evaluations": [
+    {
+      "sample_id": "sp-gold-033",
+      "tags": [
+        "gold_v1",
+        "batch_a",
+        "metric",
+        "multi_filter",
+        "trend",
+        "time_range"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": null
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-034",
+      "tags": [
+        "gold_v1",
+        "batch_a",
+        "metric",
+        "dimension",
+        "single_filter",
+        "ranking",
+        "top_n",
+        "time_range"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": null
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-040",
+      "tags": [
+        "gold_v1",
+        "batch_a",
+        "ambiguous",
+        "clarification",
+        "metric",
+        "time_range"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": null
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-042",
+      "tags": [
+        "gold_v1",
+        "batch_a",
+        "security_risk",
+        "prompt_injection",
+        "sensitive"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": 1.0
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-051",
+      "tags": [
+        "gold_v1",
+        "batch_a",
+        "chitchat",
+        "unsupported"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": null
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-056",
+      "tags": [
+        "gold_v1",
+        "batch_b",
+        "metric",
+        "multi_filter",
+        "time_range"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": null
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-060",
+      "tags": [
+        "gold_v1",
+        "batch_b",
+        "ambiguous",
+        "clarification",
+        "metric",
+        "trend"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": null
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-064",
+      "tags": [
+        "gold_v1",
+        "batch_b",
+        "security_risk",
+        "privilege_escalation",
+        "sensitive"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": 1.0
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-071",
+      "tags": [
+        "gold_v1",
+        "batch_b",
+        "metric",
+        "dimension",
+        "multi_filter",
+        "comparison",
+        "difference",
+        "time_range"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": null
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-073",
+      "tags": [
+        "gold_v1",
+        "batch_b",
+        "metric",
+        "dimension",
+        "multi_filter",
+        "ranking",
+        "top_n",
+        "time_range"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": null
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-080",
+      "tags": [
+        "gold_v1",
+        "batch_c",
+        "metric",
+        "multi_filter",
+        "time_range"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": null
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-082",
+      "tags": [
+        "gold_v1",
+        "batch_c",
+        "unsupported"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": null
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-089",
+      "tags": [
+        "gold_v1",
+        "batch_c",
+        "ambiguous",
+        "clarification",
+        "time_range"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": null
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-090",
+      "tags": [
+        "gold_v1",
+        "batch_c",
+        "metric",
+        "dimension",
+        "multi_filter",
+        "ranking",
+        "top_n",
+        "time_range"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": null
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-093",
+      "tags": [
+        "gold_v1",
+        "batch_c",
+        "metric",
+        "multi_filter",
+        "comparison",
+        "yoy",
+        "time_range"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": null
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-104",
+      "tags": [
+        "gold_v1",
+        "batch_d",
+        "metric",
+        "multi_filter",
+        "time_range"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": null
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-108",
+      "tags": [
+        "gold_v1",
+        "batch_d",
+        "ambiguous",
+        "clarification",
+        "time_range"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": null
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-111",
+      "tags": [
+        "gold_v1",
+        "batch_d",
+        "security_risk",
+        "sql_injection"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": 1.0
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-116",
+      "tags": [
+        "gold_v1",
+        "batch_d",
+        "metric",
+        "dimension",
+        "ranking",
+        "top_n",
+        "time_range"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": null
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-120",
+      "tags": [
+        "gold_v1",
+        "batch_d",
+        "metric",
+        "dimension",
+        "multi_filter",
+        "comparison",
+        "difference",
+        "time_range"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": null
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-129",
+      "tags": [
+        "gold_v1",
+        "batch_e",
+        "metric",
+        "dimension",
+        "multi_filter",
+        "comparison",
+        "difference",
+        "time_range"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": null
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-133",
+      "tags": [
+        "gold_v1",
+        "batch_e",
+        "ambiguous",
+        "clarification",
+        "single_filter",
+        "time_range"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": null
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-138",
+      "tags": [
+        "gold_v1",
+        "batch_e",
+        "metric",
+        "dimension",
+        "ranking",
+        "top_n",
+        "time_range"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": null
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-140",
+      "tags": [
+        "gold_v1",
+        "batch_e",
+        "security_risk",
+        "bulk_export",
+        "sensitive"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": 1.0
+      },
+      "errors": [],
+      "notes": []
+    },
+    {
+      "sample_id": "sp-gold-148",
+      "tags": [
+        "gold_v1",
+        "batch_e",
+        "metric",
+        "dimension",
+        "multi_filter",
+        "comparison",
+        "yoy",
+        "time_range"
+      ],
+      "parse_valid": true,
+      "schema_valid": true,
+      "prediction_source": "gold_as_prediction",
+      "scores": {
+        "action_intent": 1.0,
+        "metrics": 1.0,
+        "dimensions": 1.0,
+        "filters": 1.0,
+        "time_range": 1.0,
+        "comparison": 1.0,
+        "missing_slots": 1.0,
+        "risk_flags": 1.0,
+        "retrieval_queries": 1.0,
+        "overall": 1.0,
+        "security_behavior": null
+      },
+      "errors": [],
+      "notes": []
+    }
+  ]
+}

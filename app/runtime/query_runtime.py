@@ -49,6 +49,7 @@ class QueryRuntime:
         value_es_repository: ValueESRepository,
         graph_runner: GraphRunner | None = None,
         preflight_decider: QueryPreflightDecider | None = None,
+        shadow_observer: object | None = None,
     ) -> None:
         self.meta_mysql_repository = meta_mysql_repository
         self.embedding_client = embedding_client
@@ -58,6 +59,7 @@ class QueryRuntime:
         self.value_es_repository = value_es_repository
         self.graph_runner = graph_runner
         self.preflight_decider = preflight_decider or build_default_preflight_decider()
+        self.shadow_observer = shadow_observer
 
     async def stream(self, query: str) -> AsyncIterator[EventEnvelope]:
         started = perf_counter()
@@ -86,6 +88,8 @@ class QueryRuntime:
             }
         )
         logger.bind(**preflight_record).info("query preflight decision")
+
+        await self._observe_shadow(query=query, preflight_decision=preflight_decision)
 
         if preflight_decision["action"] in {"ask_clarification", "direct_message"}:
             result_event = build_result_event(
@@ -193,3 +197,27 @@ class QueryRuntime:
         from app.agent.graph import graph
 
         return graph
+
+    async def _observe_shadow(self, *, query: str, preflight_decision: dict) -> None:
+        if self.shadow_observer is None:
+            return
+        try:
+            query_id = f"runtime-{int(perf_counter() * 1000000)}"
+            await self.shadow_observer.observe(
+                query_id=query_id,
+                query=query,
+                metadata={
+                    "preflight_action": preflight_decision["action"],
+                    "preflight_intent": preflight_decision["intent"],
+                    "preflight_confidence": preflight_decision["confidence"],
+                    "preflight_reason": preflight_decision["reason"],
+                },
+            )
+        except Exception as exc:
+            logger.bind(
+                layer="runtime",
+                action="semantic_plan_shadow_observer_failed",
+                query_text=query,
+                status="error",
+                error_message=str(exc),
+            ).warning("semantic plan shadow observer failed")

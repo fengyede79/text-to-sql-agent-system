@@ -72,3 +72,10 @@ sql_safety:
   max_limit: 1000
   reject_comments: true
   reject_select_star: true
+
+semantic_plan_shadow:
+  enabled: false
+  run_name: semantic-plan-sft-v1-1
+  output_dir: training/semantic_plan/artifacts/shadow/runtime
+  mode: disabled
+  timeout_ms: 3000

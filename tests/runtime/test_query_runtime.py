@@ -438,3 +438,111 @@ def test_query_runtime_preflight_direct_message_skips_graph_and_completes():
         "message": "我主要可以帮你做经营数据查询。",
         "reason": "chitchat",
     }
+
+
+class RecordingShadowObserver:
+    def __init__(self):
+        self.calls = []
+
+    async def observe(self, *, query_id, query, metadata):
+        self.calls.append({"query_id": query_id, "query": query, "metadata": metadata})
+
+
+class RaisingShadowObserver:
+    async def observe(self, *, query_id, query, metadata):
+        raise RuntimeError("shadow observer exploded")
+
+
+def test_query_runtime_calls_shadow_observer_after_preflight_for_run_query():
+    observer = RecordingShadowObserver()
+    fake_runner = FakeGraphRunner(
+        chunks=[{"type": "progress", "step": "test", "status": "running"}]
+    )
+    runtime = QueryRuntime(
+        meta_mysql_repository=object(),
+        embedding_client=object(),
+        dw_mysql_repository=object(),
+        column_qdrant_repository=object(),
+        metric_qdrant_repository=object(),
+        value_es_repository=object(),
+        graph_runner=fake_runner,
+        preflight_decider=_run_query_preflight(),
+        shadow_observer=observer,
+    )
+
+    async def collect():
+        return [chunk async for chunk in runtime.stream("sales by region")]
+
+    chunks = asyncio.run(collect())
+
+    assert len(observer.calls) == 1
+    assert observer.calls[0]["query"] == "sales by region"
+    assert observer.calls[0]["metadata"]["preflight_action"] == "run_query"
+    assert len(fake_runner.calls) == 1
+    assert chunks[-1]["type"] == "completed"
+
+
+def test_query_runtime_shadow_observer_exception_does_not_fail_stream():
+    observer = RaisingShadowObserver()
+    fake_runner = FakeGraphRunner(
+        chunks=[{"type": "progress", "step": "test", "status": "running"}]
+    )
+    runtime = QueryRuntime(
+        meta_mysql_repository=object(),
+        embedding_client=object(),
+        dw_mysql_repository=object(),
+        column_qdrant_repository=object(),
+        metric_qdrant_repository=object(),
+        value_es_repository=object(),
+        graph_runner=fake_runner,
+        preflight_decider=_run_query_preflight(),
+        shadow_observer=observer,
+    )
+
+    async def collect():
+        return [chunk async for chunk in runtime.stream("sales by region")]
+
+    chunks = asyncio.run(collect())
+
+    assert len(fake_runner.calls) == 1
+    assert chunks[-1]["type"] == "completed"
+
+
+def test_query_runtime_calls_shadow_observer_for_preflight_direct_message_without_graph():
+    observer = RecordingShadowObserver()
+    fake_runner = FakeGraphRunner(
+        chunks=[{"type": "progress", "step": "should_not_run", "status": "running"}]
+    )
+    preflight_decider = FakePreflightDecider(
+        {
+            "action": "direct_message",
+            "intent": "chitchat",
+            "confidence": 0.95,
+            "message": "我主要可以帮你做经营数据查询。",
+            "clarification_questions": [],
+            "missing_slots": [],
+            "normalized_query": "你好",
+            "reason": "chitchat",
+        }
+    )
+    runtime = QueryRuntime(
+        meta_mysql_repository=object(),
+        embedding_client=object(),
+        dw_mysql_repository=object(),
+        column_qdrant_repository=object(),
+        metric_qdrant_repository=object(),
+        value_es_repository=object(),
+        graph_runner=fake_runner,
+        preflight_decider=preflight_decider,
+        shadow_observer=observer,
+    )
+
+    async def collect():
+        return [chunk async for chunk in runtime.stream("你好")]
+
+    chunks = asyncio.run(collect())
+
+    assert len(observer.calls) == 1
+    assert observer.calls[0]["metadata"]["preflight_action"] == "direct_message"
+    assert fake_runner.calls == []
+    assert [chunk["type"] for chunk in chunks] == ["result", "completed"]

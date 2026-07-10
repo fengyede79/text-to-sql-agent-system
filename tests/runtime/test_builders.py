@@ -65,3 +65,92 @@ def test_build_query_service_wraps_runtime():
 
     assert isinstance(service, QueryService)
     assert service.runtime is runtime
+
+
+def test_build_query_runtime_attaches_disabled_shadow_observer():
+    from app.runtime.builders import build_query_runtime
+
+    runtime = build_query_runtime(
+        meta_mysql_repository=object(),
+        embedding_client=object(),
+        dw_mysql_repository=object(),
+        column_qdrant_repository=object(),
+        metric_qdrant_repository=object(),
+        value_es_repository=object(),
+    )
+
+    assert runtime.shadow_observer is not None
+    assert type(runtime.shadow_observer).__name__ == "DisabledShadowRuntimeObserver"
+
+
+def test_build_query_runtime_uses_semantic_plan_shadow_config(monkeypatch, tmp_path):
+    from app.conf import app_config as app_config_module
+    from app.conf.app_config import SemanticPlanShadowConfig
+    from app.runtime.builders import build_query_runtime
+
+    monkeypatch.setattr(
+        app_config_module.app_config,
+        "semantic_plan_shadow",
+        SemanticPlanShadowConfig(
+            enabled=True,
+            run_name="test",
+            output_dir=str(tmp_path),
+            mode="fixture",
+            timeout_ms=3000,
+        ),
+    )
+
+    runtime = build_query_runtime(
+        meta_mysql_repository=object(),
+        embedding_client=object(),
+        dw_mysql_repository=object(),
+        column_qdrant_repository=object(),
+        metric_qdrant_repository=object(),
+        value_es_repository=object(),
+    )
+
+    assert type(runtime.shadow_observer).__name__ == "FileShadowRuntimeObserver"
+
+
+def test_build_semantic_plan_shadow_observer_disabled_by_default():
+    from app.conf.app_config import SemanticPlanShadowConfig
+    from app.runtime.builders import build_semantic_plan_shadow_observer
+
+    config = SemanticPlanShadowConfig(
+        enabled=False, run_name="test", output_dir="/tmp/test", mode="disabled", timeout_ms=3000
+    )
+    observer = build_semantic_plan_shadow_observer(config)
+    assert type(observer).__name__ == "DisabledShadowRuntimeObserver"
+
+
+def test_build_semantic_plan_shadow_observer_enabled_fixture_mode():
+    from app.conf.app_config import SemanticPlanShadowConfig
+    from app.runtime.builders import build_semantic_plan_shadow_observer
+
+    config = SemanticPlanShadowConfig(
+        enabled=True, run_name="test", output_dir="/tmp/test", mode="fixture", timeout_ms=3000
+    )
+    observer = build_semantic_plan_shadow_observer(config)
+    assert type(observer).__name__ == "FileShadowRuntimeObserver"
+
+
+def test_build_semantic_plan_shadow_observer_enabled_disabled_mode():
+    from app.conf.app_config import SemanticPlanShadowConfig
+    from app.runtime.builders import build_semantic_plan_shadow_observer
+
+    config = SemanticPlanShadowConfig(
+        enabled=True, run_name="test", output_dir="/tmp/test", mode="disabled", timeout_ms=3000
+    )
+    observer = build_semantic_plan_shadow_observer(config)
+    assert type(observer).__name__ == "DisabledShadowRuntimeObserver"
+
+
+def test_build_semantic_plan_shadow_observer_model_mode_returns_disabled():
+    from app.conf.app_config import SemanticPlanShadowConfig
+    from app.runtime.builders import build_semantic_plan_shadow_observer
+
+    config = SemanticPlanShadowConfig(
+        enabled=True, run_name="test", output_dir="/tmp/test", mode="model", timeout_ms=3000
+    )
+    observer = build_semantic_plan_shadow_observer(config)
+    assert type(observer).__name__ == "DisabledShadowRuntimeObserver"

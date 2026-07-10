@@ -129,6 +129,17 @@ class RecoveryConfig:
 
 
 @dataclass
+class SemanticPlanShadowConfig:
+    """Semantic Plan shadow observer configuration."""
+
+    enabled: bool
+    run_name: str
+    output_dir: str
+    mode: str
+    timeout_ms: int
+
+
+@dataclass
 class AppConfig:
     """项目级总配置入口"""
 
@@ -142,6 +153,7 @@ class AppConfig:
     preflight: PreflightConfig
     recovery: RecoveryConfig
     sql_safety: SQLSafetyConfig
+    semantic_plan_shadow: SemanticPlanShadowConfig
 
 
 # 从当前文件位置回到项目根目录，再定位到 conf/app_config.yaml

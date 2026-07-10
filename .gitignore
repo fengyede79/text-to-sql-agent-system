@@ -69,3 +69,12 @@ docker/embedding/
 
 # Local preflight inference model files (large)
 docker/models/
+
+# Semantic Plan cloud training artifacts
+training/semantic_plan/artifacts/cloud_results/
+training/semantic_plan/artifacts/runs/**/checkpoint-*/
+training/semantic_plan/artifacts/runs/**/exports/adapter/*.safetensors
+semantic-plan-sft-*-results.tar.gz
+semantic-plan-sft-*-cloud-package.zip
+training/semantic_plan/sft/cloud_package/
+training/semantic_plan/sft/semantic-plan-sft-*-cloud-package.zip

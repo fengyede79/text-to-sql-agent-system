@@ -71,3 +71,49 @@ semantic_plan_runtime:
   mode: legacy
   provider_mode: disabled
 ```
+
+## Contract Compatibility Smoke
+
+After starting the DSW remote server and SSH tunnel:
+
+```powershell
+Invoke-RestMethod "http://127.0.0.1:7860/health"
+```
+
+Expected:
+
+```json
+{"status":"ok"}
+```
+
+Then test a normal query:
+
+```powershell
+$body = @{ query = "统计各地区的销售总额" } | ConvertTo-Json -Compress
+Invoke-RestMethod "http://127.0.0.1:7860/semantic-plan" -Method Post -ContentType "application/json" -Body $body
+```
+
+Acceptable outcomes:
+
+1. `usable: true` with a canonical `plan`.
+2. `usable: false` with `error.type` and `error.reason`.
+
+Unacceptable outcome:
+
+1. HTTP 500 caused by model-output contract validation.
+
+Then rerun:
+
+```powershell
+uv run python -m app.scripts.run_semantic_plan_assist_ab_eval `
+  --suite app/eval/scenarios/targeted_hardening_suite.json `
+  --expected-count 30 `
+  --provider-mode remote `
+  --remote-url "http://127.0.0.1:7860/semantic-plan" `
+  --remote-timeout-seconds 90 `
+  --delay-seconds 1 `
+  --retry-429-attempts 2 `
+  --retry-429-backoff-seconds 5
+```
+
+The run is meaningful only if the final report distinguishes semantic usage from compatibility rejection.

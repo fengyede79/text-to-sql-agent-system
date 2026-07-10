@@ -36,9 +36,33 @@ def create_app(provider: Any) -> FastAPI:
             raise HTTPException(status_code=503, detail="provider unavailable")
         try:
             plan = await provider.get_plan(query=request.query)
+        except ValueError as exc:
+            message = str(exc)
+            if message.startswith("semantic_plan_contract_rejected:"):
+                reason = message.split(":", 1)[1].strip()
+                return {
+                    "plan": None,
+                    "usable": False,
+                    "error": {
+                        "type": "contract_rejected",
+                        "reason": reason,
+                        "raw_keys": [],
+                    },
+                }
+            if message.startswith("semantic_plan_validation_failed:"):
+                return {
+                    "plan": None,
+                    "usable": False,
+                    "error": {
+                        "type": "validation_failed",
+                        "reason": message.split(":", 1)[1].strip()[:500],
+                        "raw_keys": [],
+                    },
+                }
+            raise HTTPException(status_code=500, detail=message) from exc
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
-        return {"plan": plan.model_dump()}
+        return {"plan": plan.model_dump(), "usable": True}
 
     return app
 

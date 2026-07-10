@@ -162,3 +162,62 @@ def test_remote_server_semantic_plan_endpoint():
 
     assert response.status_code == 200
     assert response.json()["plan"]["metrics"] == ["销售额"]
+
+
+# ---------------------------------------------------------------------------
+# Task 3: Structured contract rejection
+# ---------------------------------------------------------------------------
+
+
+def test_remote_server_returns_structured_contract_rejection():
+    from fastapi.testclient import TestClient
+
+    from app.semantic_plan.remote_server import create_app
+
+    class Provider:
+        async def get_plan(self, *, query: str):
+            raise ValueError("semantic_plan_contract_rejected: missing_action")
+
+    app = create_app(provider=Provider())
+    client = TestClient(app)
+
+    response = client.post("/semantic-plan", json={"query": "查销售额"})
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["usable"] is False
+    assert payload["plan"] is None
+    assert payload["error"]["type"] == "contract_rejected"
+    assert payload["error"]["reason"] == "missing_action"
+
+
+# ---------------------------------------------------------------------------
+# Task 4: Remote provider handles unusable payload
+# ---------------------------------------------------------------------------
+
+
+async def _remote_provider_raises_on_unusable_payload():
+    from app.semantic_plan.model_provider import RemoteSemanticPlanProvider
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "plan": None,
+                "usable": False,
+                "error": {"type": "contract_rejected", "reason": "missing_action"},
+            },
+        )
+
+    provider = RemoteSemanticPlanProvider(
+        remote_url="http://semantic-plan.test/semantic-plan",
+        timeout_seconds=20,
+        transport=httpx.MockTransport(handler),
+    )
+
+    with pytest.raises(RuntimeError, match="remote semantic plan unusable: contract_rejected: missing_action"):
+        await provider.get_plan(query="查销售额")
+
+
+def test_remote_provider_raises_on_unusable_payload():
+    asyncio.run(_remote_provider_raises_on_unusable_payload())

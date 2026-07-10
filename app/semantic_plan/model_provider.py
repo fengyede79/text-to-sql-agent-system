@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from app.semantic_plan.compatibility import normalize_semantic_plan_payload
 from app.semantic_plan.types import SemanticPlan
 
 
@@ -111,7 +112,16 @@ class HFLoRASemanticPlanProvider:
         raw_text = self._tokenizer.decode(generated_tokens, skip_special_tokens=True)
 
         plan_dict = self._extract_json(raw_text)
-        return SemanticPlan.model_validate(plan_dict)
+        return self._validate_plan_payload(plan_dict, query=query)
+
+    def _validate_plan_payload(self, payload: dict[str, Any], *, query: str) -> SemanticPlan:
+        compatibility = normalize_semantic_plan_payload(payload, query=query)
+        if compatibility.plan is None:
+            raise ValueError(f"semantic_plan_contract_rejected: {compatibility.reason}")
+        try:
+            return SemanticPlan.model_validate(compatibility.plan)
+        except Exception as exc:
+            raise ValueError(f"semantic_plan_validation_failed: {exc}") from exc
 
     # ------------------------------------------------------------------
     # Helpers
@@ -182,6 +192,11 @@ class RemoteSemanticPlanProvider:
             )
 
         payload = response.json()
+        if payload.get("usable") is False:
+            error = payload.get("error") or {}
+            error_type = error.get("type", "unknown")
+            reason = error.get("reason", "unknown")
+            raise RuntimeError(f"remote semantic plan unusable: {error_type}: {reason}")
         plan_payload = payload.get("plan", payload)
         return SemanticPlan.model_validate(plan_payload)
 

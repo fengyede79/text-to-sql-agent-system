@@ -6,7 +6,7 @@
 就可以按属性方式读取日志 MySQL Qdrant Embedding Elasticsearch 和 LLM 配置
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -85,6 +85,7 @@ class LLMConfig:
     model_name: str
     api_key: str
     base_url: str
+    fallback_models: list = field(default_factory=list)  # 备选模型列表，额度耗尽时自动切换
 
 
 @dataclass

@@ -13,6 +13,16 @@ from typing import Any
 from app.semantic_plan.compatibility import normalize_semantic_plan_payload
 from app.semantic_plan.types import SemanticPlan
 
+SFT_SYSTEM_PROMPT = (
+    "你是一个电商数据分析助手。根据用户的自然语言问题，输出一个结构化的 SemanticPlan JSON 对象。\n\n"
+    "规则：\n"
+    "- 只输出 JSON，不要输出其他内容\n"
+    "- 使用逻辑业务名称，不要使用物理表名或列名\n"
+    "- retrieval_queries 中不要包含 SQL 或物理标识符\n"
+    "- action 和 intent 必须匹配\n"
+    "- confidence 必须是 0 到 1 之间的有限数字"
+)
+
 
 VALID_FIXTURE_PLAN = {
     "action": "run_query",
@@ -75,8 +85,8 @@ class HFLoRASemanticPlanProvider:
         from transformers import AutoModelForCausalLM, AutoTokenizer
         from peft import PeftModel
 
-        self._tokenizer = AutoTokenizer.from_pretrained(self.base_model_path)
-        base_model = AutoModelForCausalLM.from_pretrained(self.base_model_path)
+        self._tokenizer = AutoTokenizer.from_pretrained(self.adapter_path, trust_remote_code=True)
+        base_model = AutoModelForCausalLM.from_pretrained(self.base_model_path, trust_remote_code=True)
         self._model = PeftModel.from_pretrained(base_model, self.adapter_path)
 
         if self.device == "auto":
@@ -130,13 +140,9 @@ class HFLoRASemanticPlanProvider:
     @staticmethod
     def _build_prompt(query: str) -> str:
         return (
-            "你是一个语义解析器。将用户的自然语言问题转换为结构化的 SemanticPlan JSON。\n\n"
-            f"用户问题: {query}\n\n"
-            "请输出 JSON 对象，包含以下字段:\n"
-            'action, intent, normalized_query, metrics, dimensions, filters, '
-            'time_range, comparison, missing_slots, retrieval_queries, risk_flags, '
-            "confidence, reason\n\n"
-            "JSON:"
+            f"<|im_start|>system\n{SFT_SYSTEM_PROMPT}<|im_end|>\n"
+            f"<|im_start|>user\n{query}<|im_end|>\n"
+            "<|im_start|>assistant\n"
         )
 
     @staticmethod

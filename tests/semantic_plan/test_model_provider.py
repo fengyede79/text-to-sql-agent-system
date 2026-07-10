@@ -101,6 +101,18 @@ def test_hf_lora_provider_stores_paths(tmp_path):
     assert provider.device == "cpu"
 
 
+def test_hf_lora_provider_uses_training_chat_template():
+    from app.semantic_plan.model_provider import HFLoRASemanticPlanProvider
+
+    prompt = HFLoRASemanticPlanProvider._build_prompt("统计各地区的销售总额")
+
+    assert prompt.startswith("<|im_start|>system\n")
+    assert "你是一个电商数据分析助手。根据用户的自然语言问题，输出一个结构化的 SemanticPlan JSON 对象。" in prompt
+    assert "<|im_end|>\n<|im_start|>user\n统计各地区的销售总额<|im_end|>" in prompt
+    assert prompt.endswith("<|im_start|>assistant\n")
+    assert "JSON:" not in prompt
+
+
 def test_fixture_provider_returns_valid_semantic_plan():
     import asyncio
 

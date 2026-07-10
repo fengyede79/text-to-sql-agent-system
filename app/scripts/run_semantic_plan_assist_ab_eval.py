@@ -1,12 +1,22 @@
 """Semantic Plan Assist A/B eval runner.
 
-Runs the targeted hardening suite twice (legacy vs assist+model),
+Runs the targeted hardening suite twice (legacy vs assist),
 produces comparison reports.
 
-Usage (DSW/GPU):
+Supports two provider modes:
+- model: local HFLoRASemanticPlanProvider (requires GPU)
+- remote: RemoteSemanticPlanProvider (calls DSW-hosted server)
+
+Usage (local model):
     python -m app.scripts.run_semantic_plan_assist_ab_eval \
+        --provider-mode model \
         --base-model-path /path/to/base \
         --adapter-path /path/to/adapter
+
+Usage (remote):
+    python -m app.scripts.run_semantic_plan_assist_ab_eval \
+        --provider-mode remote \
+        --remote-url http://127.0.0.1:7860/semantic-plan
 """
 
 from __future__ import annotations
@@ -37,19 +47,50 @@ def _set_legacy_runtime() -> None:
     cfg.provider_mode = "disabled"
     cfg.base_model_path = None
     cfg.adapter_path = None
+    cfg.remote_url = None
 
 
 def _set_assist_runtime(
-    base_model_path: str, adapter_path: str, device: str, max_new_tokens: int
+    *,
+    provider_mode: str,
+    base_model_path: str | None,
+    adapter_path: str | None,
+    remote_url: str | None,
+    remote_timeout_seconds: float,
+    device: str,
+    max_new_tokens: int,
 ) -> None:
     cfg = app_config.semantic_plan_runtime
     cfg.mode = "assist"
-    cfg.provider_mode = "model"
+    cfg.provider_mode = provider_mode
     cfg.base_model_path = base_model_path
     cfg.adapter_path = adapter_path
+    cfg.remote_url = remote_url
+    cfg.remote_timeout_seconds = remote_timeout_seconds
     cfg.device = device
     cfg.max_new_tokens = max_new_tokens
     cfg.fallback_to_legacy = True
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Run SemanticPlan assist A/B eval on targeted hardening suite."
+    )
+    parser.add_argument("--suite", type=Path, default=DEFAULT_SUITE)
+    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument("--summary", type=Path, default=DEFAULT_SUMMARY)
+    parser.add_argument("--expected-count", type=int, default=30)
+    parser.add_argument("--provider-mode", choices=["model", "remote"], default="model")
+    parser.add_argument("--base-model-path")
+    parser.add_argument("--adapter-path")
+    parser.add_argument("--remote-url")
+    parser.add_argument("--remote-timeout-seconds", type=float, default=20)
+    parser.add_argument("--device", default="auto")
+    parser.add_argument("--max-new-tokens", type=int, default=256)
+    parser.add_argument("--delay-seconds", type=float, default=0.0)
+    parser.add_argument("--retry-429-attempts", type=int, default=0)
+    parser.add_argument("--retry-429-backoff-seconds", type=float, default=0.0)
+    return parser
 
 
 async def _run_arm(
@@ -78,21 +119,14 @@ async def _run_arm(
 
 
 async def _main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Run SemanticPlan assist A/B eval on targeted hardening suite."
-    )
-    parser.add_argument("--suite", type=Path, default=DEFAULT_SUITE)
-    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
-    parser.add_argument("--summary", type=Path, default=DEFAULT_SUMMARY)
-    parser.add_argument("--expected-count", type=int, default=30)
-    parser.add_argument("--base-model-path", required=True)
-    parser.add_argument("--adapter-path", required=True)
-    parser.add_argument("--device", default="auto")
-    parser.add_argument("--max-new-tokens", type=int, default=256)
-    parser.add_argument("--delay-seconds", type=float, default=0.0)
-    parser.add_argument("--retry-429-attempts", type=int, default=0)
-    parser.add_argument("--retry-429-backoff-seconds", type=float, default=0.0)
+    parser = build_arg_parser()
     args = parser.parse_args()
+
+    # Validate arguments
+    if args.provider_mode == "model" and (not args.base_model_path or not args.adapter_path):
+        parser.error("--base-model-path and --adapter-path are required for provider-mode=model")
+    if args.provider_mode == "remote" and not args.remote_url:
+        parser.error("--remote-url is required for provider-mode=remote")
 
     scenarios = load_scenarios_from_suite(args.suite)
     assert_expected_scenario_count(scenarios, expected=args.expected_count)
@@ -124,13 +158,16 @@ async def _main() -> None:
 
         # --- Assist arm ---
         _set_assist_runtime(
+            provider_mode=args.provider_mode,
             base_model_path=args.base_model_path,
             adapter_path=args.adapter_path,
+            remote_url=args.remote_url,
+            remote_timeout_seconds=args.remote_timeout_seconds,
             device=args.device,
             max_new_tokens=args.max_new_tokens,
         )
         ctx_factory.reset_provider_cache()
-        print("[ab_eval] Running assist arm...")
+        print(f"[ab_eval] Running assist arm (provider_mode={args.provider_mode})...")
         assist_report = await _run_arm(
             suite=args.suite,
             invoker=invoker,

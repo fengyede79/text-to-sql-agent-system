@@ -152,6 +152,8 @@ class SemanticPlanRuntimeConfig:
     adapter_path: str | None = None
     max_new_tokens: int = 256
     device: str = "auto"
+    remote_url: str | None = None
+    remote_timeout_seconds: float = 20
 
 
 @dataclass

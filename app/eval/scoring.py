@@ -414,6 +414,11 @@ def score_scenario(
         "attempted_retrieval_queries": state.get("attempted_retrieval_queries", []),
         "preflight_rejected": state.get("preflight_rejected", False),
         "preflight_reason": state.get("preflight_reason", ""),
+        "keywords": state.get("keywords", []),
+        "keywords_source": state.get("keywords_source"),
+        "semantic_keywords_used": state.get("semantic_keywords_used"),
+        "semantic_keywords_status": state.get("semantic_keywords_status"),
+        "semantic_keywords_reason": state.get("semantic_keywords_reason"),
     }
 
     return ScenarioEvaluation(

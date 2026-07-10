@@ -153,6 +153,39 @@ class HFLoRASemanticPlanProvider:
         raise ValueError(f"unterminated JSON object in model output: {text[:200]}")
 
 
+class RemoteSemanticPlanProvider:
+    """HTTP-based SemanticPlan provider that calls a remote inference server."""
+
+    def __init__(
+        self,
+        *,
+        remote_url: str,
+        timeout_seconds: float,
+        transport: Any | None = None,
+    ) -> None:
+        self.remote_url = remote_url
+        self.timeout_seconds = timeout_seconds
+        self._transport = transport
+
+    async def get_plan(self, *, query: str) -> SemanticPlan:
+        import httpx
+
+        async with httpx.AsyncClient(
+            timeout=self.timeout_seconds,
+            transport=self._transport,
+        ) as client:
+            response = await client.post(self.remote_url, json={"query": query})
+
+        if response.status_code != 200:
+            raise RuntimeError(
+                f"remote semantic plan request failed: {response.status_code} {response.text[:200]}"
+            )
+
+        payload = response.json()
+        plan_payload = payload.get("plan", payload)
+        return SemanticPlan.model_validate(plan_payload)
+
+
 def build_semantic_plan_provider(config) -> object | None:
     """Build a SemanticPlanProvider based on SemanticPlanRuntimeConfig.
 
@@ -173,5 +206,12 @@ def build_semantic_plan_provider(config) -> object | None:
             adapter_path=config.adapter_path,
             max_new_tokens=config.max_new_tokens,
             device=config.device,
+        )
+    if config.provider_mode == "remote":
+        if not config.remote_url:
+            raise ValueError("remote_url is required for remote provider")
+        return RemoteSemanticPlanProvider(
+            remote_url=config.remote_url,
+            timeout_seconds=config.remote_timeout_seconds,
         )
     return None

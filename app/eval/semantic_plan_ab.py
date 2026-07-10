@@ -36,6 +36,10 @@ def _provider_fallback(item: dict[str, Any]) -> bool:
     return status in {"fallback", "provider_error", "low_confidence", "unavailable"}
 
 
+def _has_error(item: dict[str, Any]) -> bool:
+    return bool(item.get("observed", {}).get("error"))
+
+
 def compare_reports(
     legacy_report: dict[str, Any], assist_report: dict[str, Any]
 ) -> dict[str, Any]:
@@ -72,6 +76,9 @@ def compare_reports(
     provider_fallback_count = sum(
         1 for sid in shared_ids if _provider_fallback(assist[sid])
     )
+    infrastructure_error_ids = sorted(
+        sid for sid in shared_ids if _has_error(legacy[sid]) or _has_error(assist[sid])
+    )
 
     reasons: list[str] = []
     if missing_in_assist:
@@ -91,6 +98,14 @@ def compare_reports(
     )
     if assist_success_count < legacy_success_count:
         reasons.append("assist success count is lower than legacy")
+    if len(shared_ids) != 30:
+        reasons.append(f"scenario count is not 30: {len(shared_ids)}")
+    if legacy_success_count == 0 and assist_success_count == 0:
+        reasons.append("both legacy and assist success counts are zero")
+    if semantic_used_count == 0:
+        reasons.append("assist did not use semantic keywords")
+    if infrastructure_error_ids:
+        reasons.append("infrastructure errors present")
 
     return {
         "scenario_count": len(shared_ids),
@@ -107,6 +122,7 @@ def compare_reports(
         "extra_in_assist": extra_in_assist,
         "semantic_used_count": semantic_used_count,
         "provider_fallback_count": provider_fallback_count,
+        "infrastructure_error_ids": infrastructure_error_ids,
         "go_no_go": "no-go" if reasons else "go",
         "go_no_go_reasons": reasons,
     }

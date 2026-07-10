@@ -90,3 +90,5 @@ semantic_plan_runtime:
   adapter_path: null
   max_new_tokens: 256
   device: auto
+  remote_url: null
+  remote_timeout_seconds: 20

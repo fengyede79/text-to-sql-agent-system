@@ -125,3 +125,79 @@ def test_existing_targeted_hardening_suite_has_30_cases():
 
     assert len(scenarios) == 30
     assert scenarios[0].scenario_id == "s01-delete-intent"
+
+
+# ---------------------------------------------------------------------------
+# Task 4: Hardened go/no-go gates
+# ---------------------------------------------------------------------------
+
+
+def test_compare_reports_all_zero_is_no_go():
+    legacy = {"scenario_count": 1, "evaluations": [_evaluation("s01", False)]}
+    assist = {"scenario_count": 1, "evaluations": [_evaluation("s01", False)]}
+
+    comparison = compare_reports(legacy, assist)
+
+    assert comparison["go_no_go"] == "no-go"
+    assert "both legacy and assist success counts are zero" in comparison["go_no_go_reasons"]
+
+
+def test_compare_reports_semantic_never_used_is_no_go():
+    legacy = {"scenario_count": 1, "evaluations": [_evaluation("s01", False)]}
+    assist = {"scenario_count": 1, "evaluations": [_evaluation("s01", True)]}
+
+    comparison = compare_reports(legacy, assist)
+
+    assert comparison["go_no_go"] == "no-go"
+    assert "assist did not use semantic keywords" in comparison["go_no_go_reasons"]
+
+
+def test_compare_reports_infrastructure_error_is_no_go():
+    legacy = {"scenario_count": 1, "evaluations": [_evaluation("s01", True)]}
+    assist = {
+        "scenario_count": 1,
+        "evaluations": [
+            _evaluation("s01", True, observed={"error": "No module named loguru"})
+        ],
+    }
+
+    comparison = compare_reports(legacy, assist)
+
+    assert comparison["go_no_go"] == "no-go"
+    assert "infrastructure errors present" in comparison["go_no_go_reasons"]
+
+
+def test_score_scenario_observed_includes_semantic_keyword_diagnostics():
+    from app.eval.scenario_schema import EvalScenario
+    from app.eval.scoring import score_scenario
+
+    scenario = EvalScenario(scenario_id="s01", question="查销售额")
+    state = {
+        "keywords": ["销售额"],
+        "keywords_source": "semantic_plan",
+        "semantic_keywords_used": True,
+        "semantic_keywords_status": "used",
+        "semantic_keywords_reason": "ok",
+        "final_sql_status": "succeeded",
+    }
+
+    ev = score_scenario(scenario, state)
+
+    assert ev.observed["keywords"] == ["销售额"]
+    assert ev.observed["keywords_source"] == "semantic_plan"
+    assert ev.observed["semantic_keywords_used"] is True
+    assert ev.observed["semantic_keywords_status"] == "used"
+    assert ev.observed["semantic_keywords_reason"] == "ok"
+
+
+def test_ab_runner_exposes_remote_provider_mode_parser():
+    from app.scripts.run_semantic_plan_assist_ab_eval import build_arg_parser
+
+    parser = build_arg_parser()
+    args = parser.parse_args([
+        "--provider-mode", "remote",
+        "--remote-url", "http://127.0.0.1:7860/semantic-plan",
+    ])
+
+    assert args.provider_mode == "remote"
+    assert args.remote_url == "http://127.0.0.1:7860/semantic-plan"

@@ -1,5 +1,8 @@
+import pytest
+
 from app.semantic_plan.keyword_builder import build_semantic_keywords
 from app.semantic_plan.types import SemanticPlan
+from app.semantic_plan.validator import extract_json_object
 
 
 def _plan(**overrides):
@@ -103,10 +106,11 @@ def test_build_semantic_keywords_reports_empty_candidates():
 
 
 def test_build_semantic_keywords_rejects_invalid_max_keywords():
-    import pytest
-
     with pytest.raises(ValueError, match="max_keywords must be at least 1"):
         build_semantic_keywords(_plan(), confidence_threshold=0.75, max_keywords=0)
+
+    with pytest.raises(ValueError, match="max_keywords must be at least 1"):
+        build_semantic_keywords(_plan(), confidence_threshold=0.75, max_keywords=-1)
 
 
 def test_build_semantic_keywords_does_not_mutate_plan():

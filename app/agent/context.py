@@ -45,3 +45,5 @@ class DataAgentContext(TypedDict):
     meta_mysql_repository: MetaMySQLRepository
     # Data warehouse repository used to load execution-environment information.
     dw_mysql_repository: DWMySQLRepository
+    # Semantic Plan provider for assist-mode keyword extraction (optional).
+    semantic_plan_provider: Any

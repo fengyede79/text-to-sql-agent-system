@@ -103,6 +103,7 @@ def test_query_runtime_builds_state_and_context_and_streams_graph_chunks():
         "value_es_repository": value_es_repository,
         "meta_mysql_repository": meta_mysql_repository,
         "dw_mysql_repository": dw_mysql_repository,
+        "semantic_plan_provider": None,
     }
     assert call["stream_mode"] == "custom"
 

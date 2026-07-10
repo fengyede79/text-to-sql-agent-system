@@ -50,6 +50,7 @@ class QueryRuntime:
         graph_runner: GraphRunner | None = None,
         preflight_decider: QueryPreflightDecider | None = None,
         shadow_observer: object | None = None,
+        semantic_plan_provider: object | None = None,
     ) -> None:
         self.meta_mysql_repository = meta_mysql_repository
         self.embedding_client = embedding_client
@@ -60,6 +61,7 @@ class QueryRuntime:
         self.graph_runner = graph_runner
         self.preflight_decider = preflight_decider or build_default_preflight_decider()
         self.shadow_observer = shadow_observer
+        self.semantic_plan_provider = semantic_plan_provider
 
     async def stream(self, query: str) -> AsyncIterator[EventEnvelope]:
         started = perf_counter()
@@ -128,6 +130,7 @@ class QueryRuntime:
             value_es_repository=self.value_es_repository,
             meta_mysql_repository=self.meta_mysql_repository,
             dw_mysql_repository=self.dw_mysql_repository,
+            semantic_plan_provider=self.semantic_plan_provider,
         )
         graph_runner = self.graph_runner
         if graph_runner is None:

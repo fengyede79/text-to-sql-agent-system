@@ -79,3 +79,14 @@ semantic_plan_shadow:
   output_dir: training/semantic_plan/artifacts/shadow/runtime
   mode: disabled
   timeout_ms: 3000
+
+semantic_plan_runtime:
+  mode: legacy
+  confidence_threshold: 0.7
+  max_keywords: 12
+  fallback_to_legacy: true
+  provider_mode: disabled
+  base_model_path: null
+  adapter_path: null
+  max_new_tokens: 256
+  device: auto

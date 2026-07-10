@@ -42,6 +42,7 @@ _EXPECTED_CONTEXT_KEYS = {
     "value_es_repository",
     "meta_mysql_repository",
     "dw_mysql_repository",
+    "semantic_plan_provider",
 }
 
 

@@ -157,6 +157,10 @@ class DataAgentState(TypedDict):
 
     query: str  # 用户输入的查询
     keywords: list[str]  # 抽取的关键词
+    keywords_source: str  # 关键词来源: legacy / semantic_plan / semantic_plan_fallback_legacy
+    semantic_keywords_used: bool  # 是否使用了语义关键词
+    semantic_keywords_status: str  # 语义关键词构建状态
+    semantic_keywords_reason: str  # 诊断原因
     retrieved_column_infos: list[ColumnInfo]  # 检索到的字段信息
     retrieved_metric_infos: list[MetricInfo]  # 检索到的指标信息
     retrieved_value_infos: list[ValueInfo]  # 检索到的取值信息

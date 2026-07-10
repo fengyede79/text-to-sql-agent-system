@@ -140,6 +140,21 @@ class SemanticPlanShadowConfig:
 
 
 @dataclass
+class SemanticPlanRuntimeConfig:
+    """Semantic Plan mainchain dual-mode configuration."""
+
+    mode: str = "legacy"
+    confidence_threshold: float = 0.7
+    max_keywords: int = 12
+    fallback_to_legacy: bool = True
+    provider_mode: str = "disabled"
+    base_model_path: str | None = None
+    adapter_path: str | None = None
+    max_new_tokens: int = 256
+    device: str = "auto"
+
+
+@dataclass
 class AppConfig:
     """项目级总配置入口"""
 
@@ -154,6 +169,7 @@ class AppConfig:
     recovery: RecoveryConfig
     sql_safety: SQLSafetyConfig
     semantic_plan_shadow: SemanticPlanShadowConfig
+    semantic_plan_runtime: SemanticPlanRuntimeConfig
 
 
 # 从当前文件位置回到项目根目录，再定位到 conf/app_config.yaml

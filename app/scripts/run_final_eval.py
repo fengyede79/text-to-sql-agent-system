@@ -23,6 +23,7 @@ from app.repositories.mysql.dw.dw_mysql_repository import DWMySQLRepository
 from app.repositories.mysql.meta.meta_mysql_repository import MetaMySQLRepository
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
+from app.conf.app_config import app_config
 from app.eval.runner import RealGraphInvoker, run_eval_suite
 
 
@@ -45,6 +46,8 @@ class _SessionContextFactory:
     def __init__(self):
         self._meta_session = None
         self._dw_session = None
+        self._semantic_plan_provider = None
+        self._provider_built = False
 
     async def _ensure_sessions(self):
         if self._meta_session is None:
@@ -56,6 +59,15 @@ class _SessionContextFactory:
 
     async def create(self):
         await self._ensure_sessions()
+
+        if not self._provider_built:
+            from app.runtime.builders import build_semantic_plan_provider
+
+            self._semantic_plan_provider = build_semantic_plan_provider(
+                app_config.semantic_plan_runtime
+            )
+            self._provider_built = True
+
         return {
             "column_qdrant_repository": ColumnQdrantRepository(qdrant_client_manager.client),
             "embedding_client": embedding_client_manager,
@@ -63,7 +75,17 @@ class _SessionContextFactory:
             "value_es_repository": ValueESRepository(es_client_manager.client),
             "meta_mysql_repository": MetaMySQLRepository(self._meta_sess),
             "dw_mysql_repository": DWMySQLRepository(self._dw_sess),
+            "semantic_plan_provider": self._semantic_plan_provider,
         }
+
+    def reset_provider_cache(self) -> None:
+        """Reset the cached semantic plan provider.
+
+        Call this when switching between A/B arms to ensure the provider
+        is rebuilt with the new runtime config.
+        """
+        self._semantic_plan_provider = None
+        self._provider_built = False
 
     async def close(self):
         if self._meta_session is not None:

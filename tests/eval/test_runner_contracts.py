@@ -570,3 +570,41 @@ def test_run_scenarios_applies_delay_between_cases(monkeypatch):
     asyncio.run(run_scenarios([scenario_a, scenario_b], invoker, delay_seconds=2.5))
 
     assert sleeps == [2.5]
+
+
+# ---------- CLI contract (run_final_eval) ----------
+
+
+def test_run_final_eval_cli_has_clean_metrics_arguments():
+    """run_final_eval.py 必须暴露 applicability / clean-output / clean-summary 参数。"""
+    import ast
+
+    cli_path = Path(__file__).parent.parent.parent / "app" / "scripts" / "run_final_eval.py"
+    source = cli_path.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+
+    add_argument_calls = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr == "add_argument":
+                for arg in node.args:
+                    if isinstance(arg, ast.Constant):
+                        add_argument_calls.append(arg.value)
+
+    assert "--applicability" in add_argument_calls
+    assert "--clean-output" in add_argument_calls
+    assert "--clean-summary" in add_argument_calls
+
+
+def test_run_final_eval_default_paths_reference_applicability():
+    """DEFAULT_APPLICABILITY / DEFAULT_CLEAN_OUTPUT 常量必须存在。"""
+    import ast
+
+    cli_path = Path(__file__).parent.parent.parent / "app" / "scripts" / "run_final_eval.py"
+    source = cli_path.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+
+    names = {node.targets[0].id for node in ast.walk(tree) if isinstance(node, ast.Assign) and node.targets and isinstance(node.targets[0], ast.Name)}
+    assert "DEFAULT_APPLICABILITY" in names
+    assert "DEFAULT_CLEAN_OUTPUT" in names
+    assert "DEFAULT_CLEAN_SUMMARY" in names

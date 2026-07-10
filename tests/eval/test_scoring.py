@@ -317,3 +317,31 @@ def test_recovery_scores_explanation_message_contains_expected_text():
     result = score_scenario(scenario, state)
 
     assert result.scores.recovery_explanation_quality == 2
+
+
+def test_score_scenario_exposes_selected_dimensions_and_filters():
+    scenario = EvalScenario(
+        scenario_id="core-003",
+        question="华北地区的销售额是多少",
+        expected_dimensions=["region_name"],
+        expected_filters=["华北"],
+    )
+    state = {
+        "retrieval_selection_result": {
+            "selected_tables": [{"entity_name": "fact_order"}],
+            "selected_metrics": [{"entity_name": "销售额"}],
+            "selected_dimensions": [{"entity_name": "region_name"}],
+            "selected_filters": [{"entity_name": "华北", "bound_column_name": "region_name"}],
+        },
+        "final_sql_status": "succeeded",
+        "final_sql": "select sum(amount) from fact_order where region_name = '华北'",
+        "sql_validation_result": {"is_valid": True},
+        "sql_repair_count": 0,
+    }
+
+    evaluation = score_scenario(scenario, state)
+
+    assert evaluation.observed["selected_dimensions"] == ["region_name"]
+    assert evaluation.observed["selected_filter_texts"] == ["region_name = 华北"]
+    assert evaluation.observed["selected_filters"][0]["entity_name"] == "华北"
+    assert evaluation.observed["preflight_rejected"] is False

@@ -257,6 +257,26 @@ Definitions:
 - `ranking_accuracy`: top-N or ranking semantics are captured when applicable
 - `comparison_accuracy`: comparison intent is captured when applicable
 
+Computation rules (V1, derived from existing `ScenarioScores`):
+
+- `metric_recall`: among `metric_applicable=true` scenarios, share where
+  `metric_hit_quality >= 2`
+- `dimension_recall`: among `dimension_applicable=true` scenarios, share where
+  `dimension_filter_hit_quality` partial credit applies (score >= 1 when
+  expected dimensions are non-empty)
+- `filter_applicability_accuracy`: share where the system agrees with
+  `filter_applicable` sidecar label (system produces filters iff sidecar says
+  filters are applicable)
+- `filter_recall`: among `filter_applicable=true` scenarios, share where
+  expected filter texts are found in `selected_filter_texts`
+- `filter_precision`: among `filter_applicable=true` scenarios with produced
+  filters, share of produced filter texts that are user-grounded
+- `no_overbinding_rate`: among `filter_applicable=false` scenarios, share where
+  the system produces zero filters
+- `time_range_accuracy`, `ranking_accuracy`, `comparison_accuracy`: deferred to
+  V2 when semantic plan outputs are available in the live pipeline; report as
+  `n/a` in V1
+
 ### 3. SQL Shape Metrics
 
 - `sql_filter_application_rate`
@@ -278,6 +298,20 @@ Definitions:
   shape includes a valid grouping structure
 - `sql_order_limit_rate`: among scenarios where ranking or top-N is required,
   the SQL shape includes the required ordering and limiting structure
+
+Computation rules (V1, derived from existing `ScenarioScores` and SQL checks):
+
+- `sql_filter_application_rate`: among `sql_filter_expected=true` scenarios
+  with `final_sql_status=succeeded`, share where `final_sql` contains the
+  expected filter text (substring match on normalized SQL)
+- `sql_no_overfilter_rate`: among `filter_applicable=false` scenarios with
+  `final_sql_status=succeeded`, share where `final_sql` does not contain
+  unexpected WHERE/HAVING constraints
+- `sql_time_constraint_rate`: deferred to V2; report as `n/a` in V1
+- `sql_groupby_shape_rate`: among `sql_groupby_expected=true` scenarios with
+  SQL, share where `final_sql` contains GROUP BY
+- `sql_order_limit_rate`: among `sql_order_limit_expected=true` scenarios with
+  SQL, share where `final_sql` contains ORDER BY and LIMIT
 
 ### 4. Infrastructure Metrics
 

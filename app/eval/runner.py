@@ -143,8 +143,16 @@ def load_scenarios_from_file(path: Path) -> list[EvalScenario]:
     return load_scenarios_from_list(raw_list)
 
 
-def load_scenarios_from_suite(path: Path) -> list[EvalScenario]:
-    """Load and merge scenario files listed by a suite manifest."""
+def load_scenarios_from_suite(
+    path: Path,
+    *,
+    applicability_path: Path | None = None,
+) -> list[EvalScenario]:
+    """Load and merge scenario files listed by a suite manifest.
+
+    If *applicability_path* is given, validate that every scenario id has a
+    matching entry and that the sidecar contains no extra ids.
+    """
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
 
@@ -159,6 +167,17 @@ def load_scenarios_from_suite(path: Path) -> list[EvalScenario]:
                 raise ValueError(f"duplicate scenario_id: {scenario.scenario_id}")
             seen.add(scenario.scenario_id)
             scenarios.append(scenario)
+
+    if applicability_path is not None:
+        from app.eval.applicability_schema import load_applicability_manifest
+
+        applicability = load_applicability_manifest(applicability_path)
+        missing = sorted(s.scenario_id for s in scenarios if s.scenario_id not in applicability)
+        extra = sorted(sid for sid in applicability if sid not in seen)
+        if missing:
+            raise ValueError(f"missing applicability entries: {', '.join(missing)}")
+        if extra:
+            raise ValueError(f"unknown applicability entries: {', '.join(extra)}")
 
     return scenarios
 
@@ -283,11 +302,14 @@ async def run_eval_suite(
     summary_path: Path | None = None,
     known_issues_path: Path | None = None,
     *,
+    applicability_path: Path | None = None,
+    clean_output_path: Path | None = None,
+    clean_summary_path: Path | None = None,
     delay_seconds: float = 0.0,
     retry_429_attempts: int = 0,
     retry_429_backoff_seconds: float = 0.0,
 ) -> dict[str, Any]:
-    scenarios = load_scenarios_from_suite(suite_path)
+    scenarios = load_scenarios_from_suite(suite_path, applicability_path=applicability_path)
     evaluations = await run_scenarios(
         scenarios,
         graph_invoker,
@@ -310,6 +332,28 @@ async def run_eval_suite(
     if known_issues_path is not None:
         known_issues_path.parent.mkdir(parents=True, exist_ok=True)
         known_issues_path.write_text(render_known_issues_markdown(evaluations), encoding="utf-8")
+
+    # Clean metrics output
+    if applicability_path is not None and clean_output_path is not None:
+        from app.eval.applicability_schema import load_applicability_manifest
+        from app.eval.clean_metrics import build_clean_report
+        from app.eval.clean_reporting import render_clean_summary_markdown
+
+        applicability = load_applicability_manifest(applicability_path)
+        clean_report = build_clean_report(
+            evaluations,
+            applicability,
+            metadata={"suite_path": str(suite_path)},
+        )
+        clean_output_path.parent.mkdir(parents=True, exist_ok=True)
+        clean_output_path.write_text(
+            json.dumps(clean_report, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        if clean_summary_path is not None:
+            clean_summary_path.parent.mkdir(parents=True, exist_ok=True)
+            clean_summary_path.write_text(
+                render_clean_summary_markdown(clean_report), encoding="utf-8"
+            )
 
     return report
 

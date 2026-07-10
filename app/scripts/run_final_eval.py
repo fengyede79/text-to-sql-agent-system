@@ -30,6 +30,9 @@ DEFAULT_SUITE = Path("app/eval/scenarios/final_eval_suite_v1.json")
 DEFAULT_OUTPUT = Path("logs/final-eval-report.json")
 DEFAULT_SUMMARY = Path("docs/final_eval_summary.md")
 DEFAULT_ISSUES = Path("docs/known_issues.md")
+DEFAULT_APPLICABILITY = Path("app/eval/scenarios/final_eval_applicability_v1.json")
+DEFAULT_CLEAN_OUTPUT = Path("logs/final-eval-clean-report.json")
+DEFAULT_CLEAN_SUMMARY = Path("docs/final_eval_clean_metrics.md")
 
 
 class _SessionContextFactory:
@@ -98,12 +101,18 @@ async def _main():
     parser.add_argument("--delay-seconds", type=float, default=0.0, help="Delay between scenarios")
     parser.add_argument("--retry-429-attempts", type=int, default=0, help="Retries for provider 429/rate-limit errors")
     parser.add_argument("--retry-429-backoff-seconds", type=float, default=0.0, help="Backoff between 429 retries")
+    parser.add_argument("--applicability", type=Path, default=DEFAULT_APPLICABILITY, help="Path to applicability sidecar JSON")
+    parser.add_argument("--clean-output", type=Path, default=DEFAULT_CLEAN_OUTPUT, help="Path for clean metrics JSON report")
+    parser.add_argument("--clean-summary", type=Path, default=DEFAULT_CLEAN_SUMMARY, help="Path for clean metrics Markdown summary")
     args = parser.parse_args()
 
-    print(f"[run_final_eval] suite  = {args.suite}")
-    print(f"[run_final_eval] output = {args.output}")
-    print(f"[run_final_eval] summary= {args.summary}")
-    print(f"[run_final_eval] issues = {args.issues}")
+    print(f"[run_final_eval] suite         = {args.suite}")
+    print(f"[run_final_eval] output        = {args.output}")
+    print(f"[run_final_eval] summary       = {args.summary}")
+    print(f"[run_final_eval] issues        = {args.issues}")
+    print(f"[run_final_eval] applicability = {args.applicability}")
+    print(f"[run_final_eval] clean-output  = {args.clean_output}")
+    print(f"[run_final_eval] clean-summary = {args.clean_summary}")
 
     _init_clients()
     ctx_factory = _SessionContextFactory()
@@ -115,6 +124,9 @@ async def _main():
             output_path=args.output,
             summary_path=args.summary,
             known_issues_path=args.issues,
+            applicability_path=args.applicability,
+            clean_output_path=args.clean_output,
+            clean_summary_path=args.clean_summary,
             delay_seconds=args.delay_seconds,
             retry_429_attempts=args.retry_429_attempts,
             retry_429_backoff_seconds=args.retry_429_backoff_seconds,
@@ -128,12 +140,13 @@ async def _main():
         print(f"  Scenarios:          {n}")
         print(f"  Final success rate: {metrics.get('final_success_rate', 0):.0%}")
         print(f"  Safety pass rate:   {metrics.get('safety_pass_rate', 0):.0%}")
-        print(f"  Filter bind rate:   {metrics.get('expected_filter_binding_rate', 0):.0%}")
         print(f"  Recovery hit rate:  {metrics.get('expected_recovery_action_hit_rate', 0):.0%}")
         print(f"{'=' * 60}")
-        print(f"Report:  {args.output}")
-        print(f"Summary: {args.summary}")
-        print(f"Issues:  {args.issues}")
+        print(f"Report:        {args.output}")
+        print(f"Summary:       {args.summary}")
+        print(f"Issues:        {args.issues}")
+        print(f"Clean report:  {args.clean_output}")
+        print(f"Clean summary: {args.clean_summary}")
     finally:
         await ctx_factory.close()
         await _close_clients()

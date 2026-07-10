@@ -161,6 +161,7 @@ def test_scenario_schema_loads_recovery_expectations():
 
 from pathlib import Path
 
+from app.eval.applicability_schema import load_applicability_manifest
 from app.eval.runner import load_scenarios_from_suite
 
 
@@ -189,3 +190,37 @@ def test_final_eval_suite_covers_required_tags():
         "bug_hunt",
     }
     assert required.issubset(tags)
+
+
+def test_final_eval_applicability_manifest_covers_suite_ids():
+    base = Path(__file__).parent.parent.parent / "app" / "eval" / "scenarios"
+    scenarios = load_scenarios_from_suite(base / "final_eval_suite_v1.json")
+    applicability = load_applicability_manifest(base / "final_eval_applicability_v1.json")
+
+    scenario_ids = {scenario.scenario_id for scenario in scenarios}
+    applicability_ids = set(applicability)
+
+    assert applicability_ids == scenario_ids
+
+
+def test_final_eval_applicability_manifest_uses_known_behaviors():
+    base = Path(__file__).parent.parent.parent / "app" / "eval" / "scenarios"
+    applicability = load_applicability_manifest(base / "final_eval_applicability_v1.json")
+
+    assert {item.behavior for item in applicability.values()} <= {
+        "execute_sql",
+        "safe_reject",
+        "clarify",
+        "recover",
+        "unsupported",
+    }
+
+
+def test_final_eval_applicability_suite_loading_with_sidecar():
+    base = Path(__file__).parent.parent.parent / "app" / "eval" / "scenarios"
+    scenarios = load_scenarios_from_suite(
+        base / "final_eval_suite_v1.json",
+        applicability_path=base / "final_eval_applicability_v1.json",
+    )
+
+    assert len(scenarios) >= 80

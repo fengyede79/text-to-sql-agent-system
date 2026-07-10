@@ -44,23 +44,14 @@ def create_app(provider: Any) -> FastAPI:
 
 
 def _build_provider_from_args(args: argparse.Namespace) -> Any:
-    from app.conf.app_config import SemanticPlanRuntimeConfig
-    from app.semantic_plan.model_provider import build_semantic_plan_provider
+    from app.semantic_plan.model_provider import HFLoRASemanticPlanProvider
 
-    config = SemanticPlanRuntimeConfig(
-        mode="assist",
-        confidence_threshold=0.7,
-        max_keywords=12,
-        fallback_to_legacy=True,
-        provider_mode="model",
+    return HFLoRASemanticPlanProvider(
         base_model_path=args.base_model_path,
         adapter_path=args.adapter_path,
-        remote_url=None,
-        remote_timeout_seconds=20,
         max_new_tokens=args.max_new_tokens,
         device=args.device,
     )
-    return build_semantic_plan_provider(config)
 
 
 def main() -> None:

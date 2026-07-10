@@ -244,17 +244,21 @@ def test_build_semantic_plan_provider_returns_disabled():
     from app.runtime.builders import build_semantic_plan_provider
 
     config = SemanticPlanRuntimeConfig(
-        mode="legacy", confidence_threshold=0.7, max_keywords=12, fallback_to_legacy=True
+        mode="legacy", confidence_threshold=0.7, max_keywords=12, fallback_to_legacy=True,
+        provider_mode="disabled", base_model_path=None, adapter_path=None,
+        max_new_tokens=256, device="auto",
     )
     provider = build_semantic_plan_provider(config)
-    assert type(provider).__name__ == "DisabledSemanticPlanProvider"
+    assert provider is None
 
 
 def test_build_semantic_plan_provider_assist_also_disabled():
     from app.runtime.builders import build_semantic_plan_provider
 
     config = SemanticPlanRuntimeConfig(
-        mode="assist", confidence_threshold=0.7, max_keywords=12, fallback_to_legacy=True
+        mode="assist", confidence_threshold=0.7, max_keywords=12, fallback_to_legacy=True,
+        provider_mode="disabled", base_model_path=None, adapter_path=None,
+        max_new_tokens=256, device="auto",
     )
     provider = build_semantic_plan_provider(config)
-    assert type(provider).__name__ == "DisabledSemanticPlanProvider"
+    assert provider is None

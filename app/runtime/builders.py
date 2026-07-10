@@ -100,13 +100,8 @@ def build_semantic_plan_shadow_observer(config) -> object:
     return DisabledShadowRuntimeObserver()
 
 
-def build_semantic_plan_provider(config) -> object:
-    """Build a SemanticPlanProvider for main-chain assist mode.
+def build_semantic_plan_provider(config) -> object | None:
+    """Delegate to app.semantic_plan.model_provider.build_semantic_plan_provider."""
+    from app.semantic_plan.model_provider import build_semantic_plan_provider as _build
 
-    The real HF/PEFT provider is intentionally not wired in this phase.
-    Until then both legacy and assist receive a disabled provider, so assist
-    can exercise the injection path while still falling back to legacy.
-    """
-    from app.agent.semantic_keyword_provider import DisabledSemanticPlanProvider
-
-    return DisabledSemanticPlanProvider()
+    return _build(config)

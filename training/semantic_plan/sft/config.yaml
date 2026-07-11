@@ -1,0 +1,88 @@
+# Semantic Plan SFT Training Configuration
+# Phase 5: Pilot Fine-Tuning
+#
+# This config defines the pilot SFT run setup.
+# Consumed by pre-run gate, train_sft, predict_sft, evaluate_pilot.
+
+# --- Run identity ---
+run:
+  run_name: semantic-plan-sft-v1-1
+  run_id: semantic-plan-sft-v1-1
+  mode: first_run_v1_1
+  note: "Semantic Plan SFT V1.1 with targeted schema-boundary hardening data."
+
+# --- Model ---
+base_model: Qwen/Qwen2.5-1.5B-Instruct
+model_type: causal_lm
+torch_dtype: bfloat16
+
+# --- Data ---
+data:
+  format: chat_template_v1
+  bundle_version: first_run_v1_1
+  train_path: training/semantic_plan/sft/bundles/first_run_v1_1/train.jsonl
+  dev_path: training/semantic_plan/sft/bundles/first_run_v1_1/dev.jsonl
+  test_path: training/semantic_plan/sft/bundles/first_run_v1_1/test.jsonl
+  meta_field: _meta  # excluded from training loss
+
+# --- LoRA ---
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+  task_type: CAUSAL_LM
+
+# --- Training hyperparameters ---
+training:
+  output_dir: training/semantic_plan/artifacts/runs
+  num_train_epochs: 3
+  per_device_train_batch_size: 4
+  per_device_eval_batch_size: 4
+  gradient_accumulation_steps: 4
+  learning_rate: 2.0e-4
+  warmup_ratio: 0.05
+  lr_scheduler_type: cosine
+  weight_decay: 0.01
+  max_seq_length: 1024
+  logging_steps: 10
+  eval_strategy: epoch
+  save_strategy: epoch
+  save_total_limit: 2
+  load_best_model_at_end: true
+  metric_for_best_model: eval_loss
+  greater_is_better: false
+  bf16: true
+  seed: 42
+
+# --- Prediction ---
+prediction:
+  max_new_tokens: 256
+  temperature: 0.0
+  do_sample: false
+  dev_output: training/semantic_plan/artifacts/runs/semantic-plan-sft-v1-1/eval/dev_predictions.jsonl
+  test_output: training/semantic_plan/artifacts/runs/semantic-plan-sft-v1-1/eval/test_predictions.jsonl
+
+# --- Evaluation ---
+evaluation:
+  dev_gold: training/semantic_plan/data/splits/dev_v2.jsonl
+  test_gold: training/semantic_plan/data/splits/test_v2.jsonl
+  dev_report_dir: training/semantic_plan/artifacts/runs/semantic-plan-sft-v1-1/eval/dev_report
+  test_report_dir: training/semantic_plan/artifacts/runs/semantic-plan-sft-v1-1/eval/test_report
+
+# --- Artifact layout ---
+artifacts:
+  runs_dir: training/semantic_plan/artifacts/runs
+  final_model_dir: training/semantic_plan/artifacts/final
+  reports_dir: training/semantic_plan/artifacts/reports
+  pilot_run_dir: training/semantic_plan/artifacts/runs/semantic-plan-sft-v1-1
+  pilot_adapter_dir: training/semantic_plan/artifacts/runs/semantic-plan-sft-v1-1/exports/adapter
+  # After training, the best checkpoint is copied to final_model_dir
+  # for Phase 6 shadow-mode integration.

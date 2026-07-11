@@ -2,6 +2,8 @@ from langchain.chat_models import init_chat_model
 from langchain_core.prompts import PromptTemplate
 from langgraph.runtime import Runtime
 
+from app.agent.llm import llm
+
 from app.agent.recovery_types import (
     RecoveryAction,
     RecoveryStatus,
@@ -31,15 +33,9 @@ def _build_local_observer_chain():
 
 
 def _build_large_planner_chain():
-    model = init_chat_model(
-        model=app_config.recovery.fallback_model_name,
-        model_provider="openai",
-        base_url=app_config.llm.base_url,
-        api_key=app_config.llm.api_key,
-        temperature=0,
-    )
+    # 复用全局 FallbackLLM，自动获得多模型 fallback + 429 重试
     prompt = PromptTemplate.from_template(load_prompt(_LARGE_PLANNER_PROMPT))
-    return prompt | model
+    return prompt | llm
 
 
 def _extract_execution_rows(state: dict) -> str:

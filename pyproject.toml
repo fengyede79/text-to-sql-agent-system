@@ -32,6 +32,13 @@ dev = [
     "pytest>=8.4.2",
     "ruff>=0.11.0",
 ]
+training = [
+    "torch>=2.0",
+    "transformers>=4.40",
+    "peft>=0.10",
+    "trl>=0.8",
+    "accelerate>=0.28",
+]
 
 [tool.ruff]
 line-length = 88

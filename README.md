@@ -282,17 +282,62 @@ uv run python -m app.scripts.run_final_eval `
   --retry-429-backoff-seconds 5
 ```
 
-## 简历表述建议
+## SemanticPlan SFT 微调闭环
 
-可以这样概括项目：
+在 targeted hardening 之后，项目继续补齐了 SemanticPlan SFT 微调链路，用结构化中间表示增强 `extract_keywords`，降低关键词抽取对通用分词和 prompt 临场发挥的依赖。
 
-> 设计并实现了一个面向企业结构化数据的可控 Text-to-SQL Agent，使用 FastAPI、LangGraph、MySQL、Qdrant、Elasticsearch 和 React 构建完整问数链路。系统实现了规则与语义 preflight、多路元数据召回、证据包筛选、SQL AST 安全校验、有界 SQL 纠错、Recovery Agent、SSE 流式事件协议、request_id 链路日志，以及 85 case 最终评测和 30 case targeted live E2E 回归。最后一轮 hardening 针对安全绕过、纠错死循环、子查询别名校验和 429 评测噪音做了收敛优化。
+这部分工作不是让模型直接生成 SQL，而是让模型先输出可校验的业务语义计划：
+
+- 用户问题中的指标、维度、过滤条件、时间范围、对比关系、风险信号被解析为 `SemanticPlan`。
+- `SemanticPlan` 只进入关键词和召回输入层，不绕过 SQL 安全校验、schema 校验和 graph 路由。
+- 运行时保留 `legacy / assist` 双模式，`assist` 失败会自动回退 legacy。
+
+微调数据分三步构建：
+
+| 阶段 | 结果 |
+|---|---|
+| Pilot 数据 | 固定小规模人工 gold，用于验证数据格式、训练脚本和评估链路 |
+| first_run_v1 | 构建 1000+ 训练样本，dev/test 使用 human gold 隔离 |
+| first_run_v1_1 | 增加 260 条 targeted hardening 样本，强化 enum boundary、comparison、time/filter、risk_flags、clarification |
+
+V1.1 最终训练包规模：
+
+```text
+train: 1359
+dev:   100
+test:  100
+```
+
+云端 LoRA 微调基于 `Qwen2.5-1.5B-Instruct + SemanticPlan V1.1 adapter` 完成，训练结果如下：
+
+| 指标 | V1 Dev | V1.1 Dev | V1 Test | V1.1 Test |
+|---|---:|---:|---:|---:|
+| parse valid | 0.84 | 0.95 | 0.82 | 0.94 |
+| schema valid | 0.84 | 0.95 | 0.82 | 0.94 |
+| overall | 0.6808 | 0.8478 | 0.6624 | 0.8280 |
+
+其中 dev overall 从 `0.6808` 提升到 `0.8478`，test overall 从 `0.6624` 提升到 `0.8280`；schema 边界稳定性从 82%-84% 提升到 94%-95%。
+
+模型接入采用远端 provider 方式：模型服务只负责加载 base model + LoRA adapter 并暴露 SemanticPlan HTTP 服务，业务主链路继续负责检索、SQL 生成、安全校验、执行和结果返回。这样可以把模型推理资源和业务运行时解耦。
+
+最终 A/B 使用现有 30 条 targeted live E2E 样本，比较 `legacy keyword extraction` 与 `assist + SemanticPlan V1.1`：
+
+| 指标 | Legacy | Assist |
+|---|---:|---:|
+| success count | 15/30 | 15/30 |
+| semantic used | 0 | 13 |
+| provider fallback | - | 2 |
+| regressions | - | 0 |
+| safety regressions | - | 0 |
+| infrastructure errors | - | 0 |
+| go/no-go | - | go |
+
+SemanticPlan 实际介入的 13 条样本全部成功，A/B 没有引入主链路回归或安全回归。相比 legacy，assist 模式将 `first_pass_success_rate` 从 `0.43` 提升到 `0.47`，将 `correction_needed_rate` 从 `0.07` 降到 `0.03`，说明语义计划对关键词和召回输入有正向收敛效果，同时保持可回退。
 
 ## 当前状态
 
-项目已进入封结状态。后续不再做无止境功能迭代，除非目标变成真实上线系统；如果继续推进，优先级应是：
+项目已进入封结状态。SemanticPlan SFT 已完成数据构建、云端训练、离线评估、远端 provider、主链路 assist 接入、A/B 验证和一键回滚闭环。后续不再做无止境功能迭代，除非目标变成真实上线系统；如果继续推进，优先级应是：
 
-1. semantic plan 中间表示。
-2. value recall / filter binding 提升。
-3. 完整 RBAC/ABAC 权限治理。
-4. 更大规模、更稳定的线上评测环境。
+1. value recall / filter binding 继续提升。
+2. 完整 RBAC/ABAC 权限治理。
+3. 更大规模、更稳定的线上评测环境。

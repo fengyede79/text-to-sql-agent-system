@@ -39,11 +39,11 @@ es:
   index_name: data_agent
 
 llm:
-  model_name: qwen-max
+  model_name: qwen-plus-2025-07-28
   api_key: ${oc.env:LLM_API_KEY}
   base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
   fallback_models:
-    - qwen-plus-2025-07-28
+    - qwen3.6-plus
 
 preflight:
   enable_semantic: true
@@ -81,14 +81,14 @@ semantic_plan_shadow:
   timeout_ms: 3000
 
 semantic_plan_runtime:
-  mode: legacy
+  mode: assist
   confidence_threshold: 0.7
   max_keywords: 12
   fallback_to_legacy: true
-  provider_mode: disabled
+  provider_mode: remote
   base_model_path: null
   adapter_path: null
   max_new_tokens: 256
   device: auto
-  remote_url: null
-  remote_timeout_seconds: 20
+  remote_url: http://127.0.0.1:7860/semantic-plan
+  remote_timeout_seconds: 90

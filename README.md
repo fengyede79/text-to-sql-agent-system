@@ -1,3 +1,5 @@
+
+
 # 面向结构化数据问数的可控 Text-to-SQL Agent
 
 目标不是演示“LLM 会写 SQL”，而是把自然语言问数做成一条可运行、可观测、可评测、可迭代的工程链路。
@@ -281,7 +283,7 @@ pnpm --dir frontend install
 Copy-Item .env.example .env
 ```
 
-在 `.env` 中写入模型 API Key 和本地依赖配置。
+在 `.env` 中写入模型 API Key（`LLM_API_KEY`）和本地依赖配置。
 
 ### 3. 初始化本地开发环境
 

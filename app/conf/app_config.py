@@ -49,6 +49,7 @@ class DBConfig:
     user: str
     password: str
     database: str
+    query_timeout_seconds: float = 15.0
 
 
 @dataclass
@@ -157,6 +158,34 @@ class SemanticPlanRuntimeConfig:
 
 
 @dataclass
+class SessionConfig:
+    """Multi-turn session persistence configuration."""
+
+    enabled: bool = True
+    backend: str = "memory"
+    sqlite_path: str = "logs/sessions.db"
+    max_history_turns: int = 6
+
+
+@dataclass
+class CacheConfig:
+    """Query result cache configuration."""
+
+    enabled: bool = True
+    ttl_seconds: int = 300
+    max_entries: int = 256
+    similarity_threshold: float = 0.92
+
+
+@dataclass
+class RBACConfig:
+    """Role-based access control & row-level security configuration."""
+
+    enabled: bool = False
+    default_role: str = "analyst"
+
+
+@dataclass
 class AppConfig:
     """项目级总配置入口"""
 
@@ -172,6 +201,9 @@ class AppConfig:
     sql_safety: SQLSafetyConfig
     semantic_plan_shadow: SemanticPlanShadowConfig
     semantic_plan_runtime: SemanticPlanRuntimeConfig
+    session: SessionConfig = field(default_factory=SessionConfig)
+    cache: CacheConfig = field(default_factory=CacheConfig)
+    rbac: RBACConfig = field(default_factory=RBACConfig)
 
 
 # 从当前文件位置回到项目根目录，再定位到 conf/app_config.yaml
@@ -191,5 +223,4 @@ schema = OmegaConf.structured(AppConfig)
 app_config: AppConfig = OmegaConf.to_object(OmegaConf.merge(schema, context))
 
 if __name__ == "__main__":
-    # 简单测试：验证配置是否能正常读取
     print(app_config.es.host)

@@ -10,32 +10,34 @@ logging:
     level: INFO
 
 db_meta:
-  host: localhost
-  port: 3306
-  user: didilili
-  password: dili123
-  database: meta
+  host: ${oc.env:DB_META_HOST,localhost}
+  port: ${oc.env:DB_META_PORT,3306}
+  user: ${oc.env:DB_META_USER,didilili}
+  password: ${oc.env:DB_META_PASSWORD,dili123}
+  database: ${oc.env:DB_META_DATABASE,meta}
+  query_timeout_seconds: 15.0
 
 db_dw:
-  host: localhost
-  port: 3306
-  user: didilili
-  password: dili123
-  database: dw
+  host: ${oc.env:DB_DW_HOST,localhost}
+  port: ${oc.env:DB_DW_PORT,3306}
+  user: ${oc.env:DB_DW_USER,didilili}
+  password: ${oc.env:DB_DW_PASSWORD,dili123}
+  database: ${oc.env:DB_DW_DATABASE,dw}
+  query_timeout_seconds: ${oc.env:DB_DW_QUERY_TIMEOUT_SECONDS,15.0}
 
 qdrant:
-  host: localhost
-  port: 6333
+  host: ${oc.env:QDRANT_HOST,localhost}
+  port: ${oc.env:QDRANT_PORT,6333}
   embedding_size: 1024
 
 embedding:
-  host: localhost
-  port: 8081
+  host: ${oc.env:EMBEDDING_HOST,localhost}
+  port: ${oc.env:EMBEDDING_PORT,8081}
   model: BAAI/bge-large-zh-v1.5
 
 es:
-  host: localhost
-  port: 9200
+  host: ${oc.env:ES_HOST,localhost}
+  port: ${oc.env:ES_PORT,9200}
   index_name: data_agent
 
 llm:
@@ -92,3 +94,19 @@ semantic_plan_runtime:
   device: auto
   remote_url: http://127.0.0.1:7860/semantic-plan
   remote_timeout_seconds: 90
+
+session:
+  enabled: true
+  backend: sqlite
+  sqlite_path: logs/sessions.db
+  max_history_turns: 6
+
+cache:
+  enabled: true
+  ttl_seconds: 300
+  max_entries: 256
+  similarity_threshold: 0.92
+
+rbac:
+  enabled: false
+  default_role: analyst

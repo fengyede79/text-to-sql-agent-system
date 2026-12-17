@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from time import perf_counter
+from typing import Any
 
 from app.core.log import logger
 from app.events import build_error_event
@@ -17,7 +18,13 @@ class QueryService:
     def __init__(self, runtime: QueryRuntime) -> None:
         self.runtime = runtime
 
-    async def query(self, query: str):
+    async def query(
+        self,
+        query: str,
+        *,
+        session_id: str | None = None,
+        user_context: Any | None = None,
+    ):
         """Stream SSE-formatted messages for one query execution."""
 
         started = perf_counter()
@@ -30,8 +37,14 @@ class QueryService:
             )
         ).info("query service started")
 
+        stream_kwargs: dict[str, Any] = {}
+        if session_id is not None:
+            stream_kwargs["session_id"] = session_id
+        if user_context is not None:
+            stream_kwargs["user_context"] = user_context
+
         try:
-            async for event in self.runtime.stream(query):
+            async for event in self.runtime.stream(query, **stream_kwargs):
                 logger.bind(
                     **build_query_event_record(
                         layer="service",

@@ -231,3 +231,11 @@ class DataAgentState(TypedDict):
     sql_tail_outcome: str
     sql_tail_failure_stage: str
     sql_tail_failure_code: str
+
+    # SemanticPlan 结构化槽位信号（供下游按槽位直连召回）
+    semantic_plan: dict[str, Any] | None
+    semantic_slot_signals: dict[str, Any]
+
+    # RBAC / RLS 与结果分析元数据
+    rls_applied_predicates: list[str]
+    result_analysis: dict[str, Any]

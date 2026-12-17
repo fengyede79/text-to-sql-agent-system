@@ -1,6 +1,6 @@
 /**
  * 智能体类型定义
- * 定义问数智能体前端使用的 SSE 事件、流程步骤和聊天消息类型
+ * 定义问数智能体前端使用的 SSE 事件、流程步骤、图表规范、会话与聊天消息类型
  */
 export type ProgressStatus = "running" | "success" | "error";
 
@@ -28,6 +28,31 @@ export type StepState = {
   updatedAt: number;
 };
 
+export type ChartSpec = {
+  chart_type: "kpi" | "bar" | "line" | "pie" | "table";
+  title?: string;
+  x_field?: string | null;
+  y_fields?: string[];
+};
+
+export type StructuredQueryResult = {
+  kind: "query_result";
+  rows: Array<Record<string, unknown>>;
+  sql?: string;
+  summary?: string;
+  chart?: ChartSpec;
+  cache_hit?: boolean;
+  rls_applied?: string[];
+};
+
+export type ClarificationPayload = {
+  kind: "clarification";
+  message?: string;
+  questions?: string[];
+  missing_slots?: string[];
+  reason?: string;
+};
+
 export type ChatMessage = {
   id: string;
   role: "user" | "assistant";
@@ -37,4 +62,11 @@ export type ChatMessage = {
   steps?: StepState[];
   result?: unknown;
   error?: string;
+};
+
+export type ChatSession = {
+  id: string;
+  title: string;
+  updatedAt: number;
+  messages: ChatMessage[];
 };

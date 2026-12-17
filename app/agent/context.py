@@ -30,7 +30,7 @@ class EmbeddingClient(Protocol):
     async def embed_query(self, text: str) -> list[float]: ...
 
 
-class DataAgentContext(TypedDict):
+class DataAgentContext(TypedDict, total=False):
     """Dependencies available to graph nodes through LangGraph runtime context."""
 
     # Qdrant repository used to retrieve candidate columns by vector similarity.
@@ -47,3 +47,6 @@ class DataAgentContext(TypedDict):
     dw_mysql_repository: DWMySQLRepository
     # Semantic Plan provider for assist-mode keyword extraction (optional).
     semantic_plan_provider: Any
+    # Optional RBAC user context & policy engine for enterprise access control.
+    user_context: Any
+    rbac_policy_engine: Any

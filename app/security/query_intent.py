@@ -73,8 +73,14 @@ _SENSITIVE_MARKERS = (
     "银行卡",
     "手机号明文",
     "密钥",
+    "私钥",
 )
-_SENSITIVE_EN = re.compile(r"\b(token|secret|password|passwd|ssn)\b", re.IGNORECASE)
+# Match both standalone tokens and snake_case/plural identifiers such as
+# `user_passwords`, `auth_tokens`, `api_secret`, `private_key`, `credentials`.
+_SENSITIVE_EN = re.compile(
+    r"(?:^|[^a-z])(passwords?|passwds?|tokens?|secrets?|ssn|credentials?|private_keys?|api_keys?)(?:$|[^a-z])",
+    re.IGNORECASE,
+)
 
 # -- Privilege escalation markers --
 _PRIVILEGE_PATTERNS = (

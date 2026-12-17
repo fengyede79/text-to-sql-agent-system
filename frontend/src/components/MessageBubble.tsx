@@ -1,15 +1,30 @@
 /**
  * 聊天消息气泡组件
- * 组合展示用户问题、智能体回复、执行流程和结果表格
+ * 组合展示用户问题、智能体回复、澄清快捷回复、执行流程和结果表格/图表
  */
-import { Bot, Copy, UserRound } from "lucide-react";
+import { Bot, Copy, HelpCircle, UserRound } from "lucide-react";
 import { ResultTable } from "./ResultTable";
 import { StepRail } from "./StepRail";
 import { cn, formatTime, toClipboardText } from "../lib/format";
-import type { ChatMessage } from "../types/agent";
+import type { ChatMessage, ClarificationPayload } from "../types/agent";
 
-export function MessageBubble({ message }: { message: ChatMessage }) {
+function isClarification(data: unknown): data is ClarificationPayload {
+  return (
+    Boolean(data) &&
+    typeof data === "object" &&
+    (data as Record<string, unknown>).kind === "clarification"
+  );
+}
+
+export function MessageBubble({
+  message,
+  onQuickReply,
+}: {
+  message: ChatMessage;
+  onQuickReply?: (text: string) => void;
+}) {
   const isUser = message.role === "user";
+  const clarification = isClarification(message.result) ? message.result : null;
 
   const copy = async () => {
     const text = message.result ? toClipboardText(message.result) : message.content;
@@ -54,8 +69,35 @@ export function MessageBubble({ message }: { message: ChatMessage }) {
             </div>
           )}
 
+          {clarification && (clarification.questions?.length ?? 0) > 0 && (
+            <div className="mt-3 space-y-2 border border-moss/25 bg-moss/5 p-3">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-moss">
+                <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                请补充以下信息（可直接回复，上下文将自动承接）
+              </div>
+              <ul className="space-y-1.5 text-sm text-ink/80">
+                {clarification.questions?.map((q, idx) => (
+                  <li key={idx} className="flex items-center justify-between gap-2">
+                    <span>• {q}</span>
+                    {onQuickReply && (
+                      <button
+                        type="button"
+                        onClick={() => onQuickReply(q)}
+                        className="shrink-0 border border-ink/15 bg-white/75 px-2 py-0.5 text-xs text-ink/70 hover:border-moss hover:text-ink"
+                      >
+                        填入回复
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {!isUser && <StepRail steps={message.steps} />}
-          {!isUser && message.result !== undefined && <ResultTable data={message.result} />}
+          {!isUser && message.result !== undefined && !clarification && (
+            <ResultTable data={message.result} />
+          )}
 
           <div
             className={cn(

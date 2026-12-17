@@ -39,9 +39,12 @@ class MySQLClientManager:
 
     def init(self):
         """初始化 Engine 和 Session 工厂"""
-        # 创建异步 Engine，相当于先把“数据库连接能力”准备好
+        # 开启 pool_pre_ping 与 pool_recycle，避免 MySQL 长连接超时断开后首次查询报错
         self.engine = create_async_engine(
-            self._get_url(), pool_size=10, pool_pre_ping=False
+            self._get_url(),
+            pool_size=10,
+            pool_pre_ping=True,
+            pool_recycle=1800,
         )
         # 基于 Engine 创建 Session 工厂，后面真正查库时再拿 session
         self.session_factory = async_sessionmaker(
@@ -50,7 +53,8 @@ class MySQLClientManager:
 
     async def close(self):
         """释放连接池资源"""
-        await self.engine.dispose()
+        if self.engine is not None:
+            await self.engine.dispose()
 
 
 # 一套连元数据库，一套连数仓模拟库
@@ -66,7 +70,6 @@ if __name__ == "__main__":
         async with dw_mysql_client_manager.session_factory() as session:
             sql = "select * from fact_order limit 10"
             result = await session.execute(text(sql))
-            # mappings().fetchall() 会把结果转成“按列名访问”的行对象列表
             rows = result.mappings().fetchall()
             print(type(rows))
             print(type(rows[0]))

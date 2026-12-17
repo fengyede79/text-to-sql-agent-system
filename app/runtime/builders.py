@@ -13,8 +13,58 @@ if TYPE_CHECKING:
     from app.repositories.qdrant.metric_qdrant_repository import (
         MetricQdrantRepository,
     )
+    from app.runtime.query_cache import QueryCache
     from app.runtime.query_runtime import QueryRuntime
+    from app.runtime.session_store import SessionStore
+    from app.security.rbac import RBACPolicyEngine
     from app.services.query_service import QueryService
+
+
+_shared_session_store: SessionStore | None = None
+_shared_query_cache: QueryCache | None = None
+_shared_rbac_engine: RBACPolicyEngine | None = None
+
+
+def get_shared_session_store() -> SessionStore | None:
+    global _shared_session_store
+    from app.conf.app_config import app_config
+    from app.runtime.session_store import build_session_store
+
+    if not app_config.session.enabled:
+        return None
+    if _shared_session_store is None:
+        _shared_session_store = build_session_store(
+            backend=app_config.session.backend,
+            sqlite_path=app_config.session.sqlite_path,
+        )
+    return _shared_session_store
+
+
+def get_shared_query_cache() -> QueryCache | None:
+    global _shared_query_cache
+    from app.conf.app_config import app_config
+    from app.runtime.query_cache import QueryCache
+
+    if not app_config.cache.enabled:
+        return None
+    if _shared_query_cache is None:
+        _shared_query_cache = QueryCache(
+            enabled=app_config.cache.enabled,
+            ttl_seconds=app_config.cache.ttl_seconds,
+            max_entries=app_config.cache.max_entries,
+            similarity_threshold=app_config.cache.similarity_threshold,
+        )
+    return _shared_query_cache
+
+
+def get_shared_rbac_engine() -> RBACPolicyEngine:
+    global _shared_rbac_engine
+    from app.conf.app_config import app_config
+    from app.security.rbac import RBACPolicyEngine
+
+    if _shared_rbac_engine is None:
+        _shared_rbac_engine = RBACPolicyEngine(enabled=app_config.rbac.enabled)
+    return _shared_rbac_engine
 
 
 def build_query_runtime(
@@ -25,8 +75,8 @@ def build_query_runtime(
     metric_qdrant_repository: MetricQdrantRepository,
     value_es_repository: ValueESRepository,
 ) -> QueryRuntime:
-    from app.runtime.query_runtime import QueryRuntime
     from app.conf.app_config import app_config
+    from app.runtime.query_runtime import QueryRuntime
 
     return QueryRuntime(
         meta_mysql_repository=meta_mysql_repository,
@@ -41,6 +91,10 @@ def build_query_runtime(
         semantic_plan_provider=build_semantic_plan_provider(
             app_config.semantic_plan_runtime
         ),
+        session_store=get_shared_session_store(),
+        query_cache=get_shared_query_cache(),
+        rbac_policy_engine=get_shared_rbac_engine(),
+        max_history_turns=app_config.session.max_history_turns,
     )
 
 
@@ -51,13 +105,7 @@ def build_query_service(runtime: QueryRuntime) -> QueryService:
 
 
 def build_semantic_plan_shadow_observer(config) -> object:
-    """Build a shadow observer based on SemanticPlanShadowConfig.
-
-    Modes:
-    - disabled (or enabled=False): DisabledShadowRuntimeObserver
-    - fixture: FileShadowRuntimeObserver with FixtureShadowBackend
-    - model: DisabledShadowRuntimeObserver (until model backend is approved)
-    """
+    """Build a shadow observer based on SemanticPlanShadowConfig."""
     from app.semantic_plan.shadow.runtime_observer import (
         DisabledShadowRuntimeObserver,
         FileShadowRuntimeObserver,
@@ -96,7 +144,6 @@ def build_semantic_plan_shadow_observer(config) -> object:
             run_name=config.run_name,
         )
 
-    # model mode or unknown mode: return disabled until approved
     return DisabledShadowRuntimeObserver()
 
 

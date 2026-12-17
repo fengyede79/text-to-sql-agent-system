@@ -1,23 +1,40 @@
 """
 FastAPI 应用入口
 
-负责创建后端应用实例，注册应用生命周期函数，并把各业务模块中的 router
-挂载到同一个 app 上。HTTP 请求会先进入这里创建的 app，再按路由分发到
-具体的接口处理函数。
+负责创建后端应用实例，注册应用生命周期函数、CORS 与 Request-ID 中间件，
+并把各业务模块中的 router 挂载到同一个 app 上。
 """
 
+import os
 import uuid
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.lifespan import lifespan
 from app.api.routers.query_router import query_router
 from app.core.context import request_id_ctx_var
 
-# lifespan 交给 FastAPI 管理，用于在服务启动和关闭时统一初始化与释放外部客户端
-app = FastAPI(lifespan=lifespan)
+app = FastAPI(title="Text-to-SQL Agent System", lifespan=lifespan)
 
-# 把查询路由注册进应用；没有挂载时，/docs 和真实 HTTP 请求都访问不到该接口
+cors_origins = [
+    origin.strip()
+    for origin in os.getenv(
+        "CORS_ALLOW_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173",
+    ).split(",")
+    if origin.strip()
+]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["X-Request-ID"],
+)
+
 app.include_router(query_router)
 
 
@@ -28,9 +45,8 @@ async def healthz():
 
 @app.middleware("http")
 async def add_request_id(request: Request, call_next):
-    # 请求被处理之前
-    request_id = uuid.uuid4()
+    request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
     request_id_ctx_var.set(request_id)
     response = await call_next(request)
-    # 请求被处理之后
+    response.headers["X-Request-ID"] = str(request_id)
     return response

@@ -7,18 +7,24 @@ import { normalizeEnvelopeEvent } from "./queryEvents";
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, "") ?? "";
 
 type QueryOptions = {
+  sessionId?: string;
   signal?: AbortSignal;
   onEvent: (event: AgentEvent) => void;
 };
 
 export async function streamQuery(query: string, options: QueryOptions) {
+  const bodyPayload: Record<string, unknown> = { query };
+  if (options.sessionId) {
+    bodyPayload.session_id = options.sessionId;
+  }
+
   const response = await fetch(`${API_BASE_URL}/api/query`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Accept: "text/event-stream",
     },
-    body: JSON.stringify({ query }),
+    body: JSON.stringify(bodyPayload),
     signal: options.signal,
   });
 

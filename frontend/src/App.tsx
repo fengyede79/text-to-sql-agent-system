@@ -1,6 +1,6 @@
 /**
  * 前端应用主组件
- * 负责聊天会话状态、SSE 事件消费和整体页面布局
+ * 负责多会话持久化管理、session_id 透传、SSE 事件消费和整体页面布局
  */
 import {
   Activity,
@@ -8,8 +8,10 @@ import {
   Eraser,
   History,
   Leaf,
+  MessageSquare,
   MessageSquarePlus,
   Server,
+  Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Composer } from "./components/Composer";
@@ -17,7 +19,7 @@ import { EmptyState } from "./components/EmptyState";
 import { MessageBubble } from "./components/MessageBubble";
 import { streamQuery } from "./lib/agentApi";
 import { cn, summarizeResult } from "./lib/format";
-import type { AgentEvent, ChatMessage, StepState } from "./types/agent";
+import type { AgentEvent, ChatMessage, ChatSession, StepState } from "./types/agent";
 
 const examples = [
   "统计 2025 年第一季度各大区的 GMV，并按 GMV 从高到低排序",
@@ -27,9 +29,34 @@ const examples = [
 ];
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "Vite /api proxy";
+const STORAGE_KEY = "text_to_sql_agent_sessions_v2";
 
 function makeId() {
   return crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function createEmptySession(): ChatSession {
+  return {
+    id: makeId(),
+    title: "新会话",
+    updatedAt: Date.now(),
+    messages: [],
+  };
+}
+
+function loadInitialSessions(): ChatSession[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as ChatSession[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore corrupt localStorage
+  }
+  return [createEmptySession()];
 }
 
 function upsertStep(steps: StepState[] = [], event: Extract<AgentEvent, { type: "progress" }>) {
@@ -43,10 +70,17 @@ function upsertStep(steps: StepState[] = [], event: Extract<AgentEvent, { type: 
 }
 
 export default function App() {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [sessions, setSessions] = useState<ChatSession[]>(loadInitialSessions);
+  const [activeSessionId, setActiveSessionId] = useState<string>(() => sessions[0]?.id ?? makeId());
   const [draft, setDraft] = useState("");
   const [activeController, setActiveController] = useState<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  const activeSession = useMemo(
+    () => sessions.find((s) => s.id === activeSessionId) ?? sessions[0],
+    [sessions, activeSessionId],
+  );
+  const messages = activeSession?.messages ?? [];
 
   const isStreaming = Boolean(activeController);
   const canSubmit = draft.trim().length > 0 && !isStreaming;
@@ -57,11 +91,33 @@ export default function App() {
   );
 
   useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions.slice(0, 20)));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [sessions]);
+
+  useEffect(() => {
     scrollRef.current?.scrollTo({
       top: scrollRef.current.scrollHeight,
       behavior: "smooth",
     });
   }, [messages]);
+
+  const updateActiveMessages = (updater: (current: ChatMessage[]) => ChatMessage[], newTitle?: string) => {
+    setSessions((prev) =>
+      prev.map((session) => {
+        if (session.id !== activeSession.id) return session;
+        return {
+          ...session,
+          title: newTitle && session.messages.length === 0 ? newTitle.slice(0, 24) : session.title,
+          updatedAt: Date.now(),
+          messages: updater(session.messages),
+        };
+      }),
+    );
+  };
 
   const startQuery = async (rawQuery = draft) => {
     const query = rawQuery.trim();
@@ -87,10 +143,10 @@ export default function App() {
     const controller = new AbortController();
     setActiveController(controller);
     setDraft("");
-    setMessages((current) => [...current, userMessage, assistantMessage]);
+    updateActiveMessages((current) => [...current, userMessage, assistantMessage], query);
 
     const onEvent = (event: AgentEvent) => {
-      setMessages((current) =>
+      updateActiveMessages((current) =>
         current.map((message) => {
           if (message.id !== assistantId) return message;
 
@@ -122,8 +178,12 @@ export default function App() {
     };
 
     try {
-      await streamQuery(query, { signal: controller.signal, onEvent });
-      setMessages((current) =>
+      await streamQuery(query, {
+        sessionId: activeSession.id,
+        signal: controller.signal,
+        onEvent,
+      });
+      updateActiveMessages((current) =>
         current.map((message) =>
           message.id === assistantId && message.status === "streaming"
             ? { ...message, status: "done", content: "流程已结束，后端未返回查询结果。" }
@@ -132,7 +192,7 @@ export default function App() {
       );
     } catch (error) {
       const isAbort = error instanceof DOMException && error.name === "AbortError";
-      setMessages((current) =>
+      updateActiveMessages((current) =>
         current.map((message) =>
           message.id === assistantId
             ? {
@@ -153,9 +213,33 @@ export default function App() {
     activeController?.abort();
   };
 
+  const createNewSession = () => {
+    if (isStreaming) return;
+    const next = createEmptySession();
+    setSessions((prev) => [next, ...prev]);
+    setActiveSessionId(next.id);
+    setDraft("");
+  };
+
+  const deleteSession = (sessionId: string) => {
+    if (isStreaming) return;
+    setSessions((prev) => {
+      const remaining = prev.filter((s) => s.id !== sessionId);
+      if (remaining.length === 0) {
+        const fresh = createEmptySession();
+        setActiveSessionId(fresh.id);
+        return [fresh];
+      }
+      if (activeSessionId === sessionId) {
+        setActiveSessionId(remaining[0].id);
+      }
+      return remaining;
+    });
+  };
+
   const clearConversation = () => {
     if (isStreaming) return;
-    setMessages([]);
+    updateActiveMessages(() => []);
     setDraft("");
   };
 
@@ -173,7 +257,7 @@ export default function App() {
               </div>
               <div>
                 <div className="text-base font-semibold tracking-[0.02em]">智能问数 Agent</div>
-                <div className="text-xs text-ink/50">retrieval-to-sql workflow</div>
+                <div className="text-xs text-ink/50">multi-turn text-to-sql</div>
               </div>
             </div>
           </div>
@@ -181,13 +265,54 @@ export default function App() {
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
             <button
               type="button"
-              onClick={clearConversation}
+              onClick={createNewSession}
               disabled={isStreaming}
               className="flex h-11 w-full items-center justify-center gap-2 bg-ink text-sm font-semibold text-parchment transition hover:bg-soot disabled:cursor-not-allowed disabled:bg-ink/35"
             >
               <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />
               新会话
             </button>
+
+            <section>
+              <div className="mb-2 flex items-center gap-2 px-1 text-xs font-semibold uppercase tracking-[0.16em] text-ink/45">
+                <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                历史会话
+              </div>
+              <div className="space-y-1.5">
+                {sessions.map((session) => (
+                  <div
+                    key={session.id}
+                    className={cn(
+                      "group flex items-center justify-between gap-2 border px-3 py-2 text-sm transition",
+                      session.id === activeSession.id
+                        ? "border-moss/50 bg-white/85 font-medium text-ink"
+                        : "border-ink/10 bg-white/35 text-ink/70 hover:bg-white/65",
+                    )}
+                  >
+                    <button
+                      type="button"
+                      disabled={isStreaming}
+                      onClick={() => setActiveSessionId(session.id)}
+                      className="min-w-0 flex-1 truncate text-left"
+                    >
+                      {session.title}
+                    </button>
+                    {sessions.length > 1 && (
+                      <button
+                        type="button"
+                        disabled={isStreaming}
+                        onClick={() => deleteSession(session.id)}
+                        className="shrink-0 text-ink/35 opacity-0 transition hover:text-tomato group-hover:opacity-100"
+                        title="删除会话"
+                        aria-label="删除会话"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
 
             <section>
               <div className="mb-2 flex items-center gap-2 px-1 text-xs font-semibold uppercase tracking-[0.16em] text-ink/45">
@@ -238,7 +363,9 @@ export default function App() {
               </div>
               <div className="min-w-0">
                 <div className="truncate text-sm font-semibold text-ink">智能数据分析 Agent</div>
-                <div className="truncate text-xs text-ink/45">FastAPI SSE / LangGraph</div>
+                <div className="truncate text-xs text-ink/45">
+                  FastAPI SSE / LangGraph · 支持多轮追问与自动图表
+                </div>
               </div>
             </div>
             <button
@@ -248,8 +375,8 @@ export default function App() {
               className={cn(
                 "grid h-9 w-9 place-items-center rounded-full text-ink/55 transition hover:bg-ink/5 hover:text-ink disabled:cursor-not-allowed disabled:opacity-35",
               )}
-              title="清空"
-              aria-label="清空"
+              title="清空当前会话"
+              aria-label="清空当前会话"
             >
               <Eraser className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -261,7 +388,11 @@ export default function App() {
             ) : (
               <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-6 lg:px-8">
                 {messages.map((message) => (
-                  <MessageBubble key={message.id} message={message} />
+                  <MessageBubble
+                    key={message.id}
+                    message={message}
+                    onQuickReply={(text) => setDraft(text)}
+                  />
                 ))}
               </div>
             )}
@@ -270,7 +401,7 @@ export default function App() {
           <div className="border-t border-ink/10 bg-[#efe6d8]/45 px-4 py-2 text-center text-xs text-ink/45">
             <span className="inline-flex items-center gap-2">
               <Leaf className="h-3.5 w-3.5 text-moss" aria-hidden="true" />
-              {isStreaming ? "运行中" : "就绪"}
+              {isStreaming ? "运行中" : "就绪 · 支持多轮上下文追问"}
             </span>
           </div>
           <Composer
